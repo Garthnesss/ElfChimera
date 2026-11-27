@@ -13,7 +13,7 @@ use crate::control::score::{ControlKey, Gesture};
 use crate::engine::Engine;
 use crate::phonetics::Syllable;
 use crate::phonetics::planner::EXHALE_LABEL;
-use crate::phonetics::sing::{LiveNoteOn, LiveSyllable, MelismaOptions, plan_melisma_into, plan_note_off_into, plan_note_on_into};
+use crate::phonetics::sing::{LiveNoteOn, LiveSyllable, MelismaOptions, plan_melisma_into, plan_note_off_into, plan_note_on_timed_into};
 
 /// Gestures planned on arrival start this far ahead of the voice clock (as the browser does).
 const LEAD: f64 = 0.006;
@@ -62,6 +62,8 @@ pub struct Singer {
     pub body: BodyMix,
     /// vibrato depth on held vowels (cents)
     pub vibrato: f64,
+    /// Optional host PDC lookahead (s, `0.0` = live immediate): aligns every vowel start to `clock + lookahead`.
+    pub lookahead: f64,
 }
 
 impl Default for Singer {
@@ -84,6 +86,7 @@ impl Singer {
             scratch: Vec::with_capacity(SCRATCH),
             body: BodyMix::MALE,
             vibrato: 35.0,
+            lookahead: 0.0,
         }
     }
 
@@ -137,40 +140,58 @@ impl Singer {
 
     fn start_note(&mut self, e: &mut Engine, syl: LiveSyllable, midi: u8, velocity: f64) {
         let tag = self.take_tag();
-        // earlier codas may finish, but their breath-out must not open the folds on this onset
-        if self.exhales_live {
-            for t in &self.tails {
-                e.release(t + 1.0);
-            }
-        }
-        self.exhales_live = false;
         let from = self.sounding.take();
-        if let Some(f) = &from {
-            e.release(f.tag);
-            e.release(f.tag + 1.0);
-        }
         self.scratch.clear();
-        let o = LiveNoteOn { body: self.body, vibrato: self.vibrato, tag, legato_from: from.map(|f| (f.syl, f.midi as f64)) };
-        plan_note_on_into(&syl, midi as f64, &o, &mut self.scratch);
+        let o = LiveNoteOn { body: self.body, vibrato: self.vibrato, tag, legato_from: from.map(|f| (f.syl, f.midi as f64)), max_lead: (self.lookahead > 0.0).then_some(self.lookahead) };
+        let vowel_t0 = plan_note_on_timed_into(&syl, midi as f64, &o, &mut self.scratch);
         let breath = breath_for(velocity);
         for g in self.scratch.iter_mut() {
             if let Some(b) = g.targets.get(ControlKey::BREATH) {
                 g.targets.set(ControlKey::BREATH, b * breath);
             }
         }
-        e.schedule(&self.scratch, LEAD, false);
+        let lead = if self.lookahead > 0.0 { (self.lookahead - vowel_t0).max(LEAD) } else { LEAD };
+        if self.lookahead > 0.0 {
+            let rel_t = e.clock() + lead;
+            if self.exhales_live {
+                for t in &self.tails {
+                    e.release_at(t + 1.0, rel_t);
+                }
+            }
+            if let Some(f) = &from {
+                e.release_at(f.tag, rel_t);
+                e.release_at(f.tag + 1.0, rel_t);
+            }
+        } else {
+            // earlier codas may finish, but their breath-out must not open the folds on this onset
+            if self.exhales_live {
+                for t in &self.tails {
+                    e.release(t + 1.0);
+                }
+            }
+            if let Some(f) = &from {
+                e.release(f.tag);
+                e.release(f.tag + 1.0);
+            }
+        }
+        self.exhales_live = false;
+        e.schedule(&self.scratch, lead, false);
         self.sounding = Some(Sounding { midi, syl, tag });
     }
 
     /// The held vowel moves to a new pitch (melisma, or back to a key still down).
     fn glide(&mut self, e: &mut Engine, midi: u8) {
         let Some(s) = self.sounding.as_mut() else { return };
-        e.release(s.tag + 1.0);
+        if self.lookahead > 0.0 {
+            e.release_at(s.tag + 1.0, e.clock() + self.lookahead);
+        } else {
+            e.release(s.tag + 1.0);
+        }
         s.midi = midi;
         let tag = s.tag;
         self.scratch.clear();
         plan_melisma_into(midi as f64, &MelismaOptions { vibrato: self.vibrato, tag }, &mut self.scratch);
-        e.schedule(&self.scratch, LEAD, false);
+        e.schedule(&self.scratch, LEAD + self.lookahead.max(0.0), false);
     }
 
     /// A key went down. `velocity` in MIDI units (0–127).
@@ -204,8 +225,14 @@ impl Singer {
             return;
         }
         self.sounding = None;
-        e.release(s.tag);
-        e.release(s.tag + 1.0);
+        if self.lookahead > 0.0 {
+            let off_t = e.clock() + self.lookahead;
+            e.release_at(s.tag, off_t);
+            e.release_at(s.tag + 1.0, off_t);
+        } else {
+            e.release(s.tag);
+            e.release(s.tag + 1.0);
+        }
         self.sung = None;
         // a melisma comes next: this vowel carries on there, and the coda waits for the chain's end
         if self.syllables.get(self.cursor).is_some_and(|n| n.melisma) {
@@ -220,7 +247,7 @@ impl Singer {
         for g in self.scratch.iter_mut() {
             g.tag = Some(if g.label.is_some_and(|l| l.as_str() == EXHALE_LABEL) { tag + 1.0 } else { tag });
         }
-        e.schedule(&self.scratch, LEAD, false);
+        e.schedule(&self.scratch, LEAD + self.lookahead.max(0.0), false);
         self.tails.push(tag);
         if self.tails.len() > MAX_TAILS {
             self.tails.remove(0); // long finished by now
@@ -237,6 +264,9 @@ impl Singer {
         for t in &self.tails {
             e.release(*t);
             e.release(t + 1.0);
+        }
+        if self.lookahead > 0.0 {
+            e.stop_speech();
         }
         self.tails.clear();
         self.exhales_live = false;

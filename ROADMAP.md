@@ -25,12 +25,26 @@ Current product & acoustic direction lives in `PROJECT_TRUTH.md` and `ARCHITECTU
   - `bun run test` (121 Bun tests, 26,172 assertions), `bun run typecheck`, and `auval -v aumu ElCh ElfW` (`AU VALIDATION SUCCEEDED`) green.
   - Built universal (`arm64` + `x86_64`) `ElfChimera.{clap,vst3,component}` and installed into `~/Library/Audio/Plug-Ins` alongside `CHIMERA`.
 
-## Milestone 2 — True Task-Dynamics, Belting & Voiced-Obstruent Aerodynamics
-- [ ] **Haskins Task-Dynamics (`Saltzman & Munhall 1989`)**: Optional Tract-Variable Jacobian pseudoinverse solver (`LA`, `TTCD`, `TTCL`, `TBCD`) for context-invariant consonant closures across extreme vowel postures.
-- [ ] **Oropharyngeal Narrowing ("True Twang" / Belting)**: Dedicated pharyngeal-constrictor articulator raising `/a/` $F_1$ ceiling above `1050 Hz` (`F1 ≈ 2f0` belting up to D5) while renaming epilarynx consistently to `Ring`.
-- [ ] **Active Supraglottal Expansion (`Rothenberg 1968`)**: Active pharyngeal/laryngeal cavity expansion during voiced stops and affricates (`/b, d, g, dʒ/`) for lush, natural voice bars and crisp bursts.
+## Milestone 2 — Wave A: Anatomy Warp, Supraglottic Growl/Belt & Studio Producer Rig (DONE 2026-11-27)
+- [x] **Decoupled Anatomy Warp (`tract_scale` & `pharynx_warp`)**:
+  - Continuous acoustic vocal-tract length scaling (`0.65× Elf/Pixie` ↔ `1.55× Giant`) decoupled from vocal-fold pitch/mass, Courant-clamped per tube (`pharynx`, `oral`, `nasal`, `piriform`) for unconditional FDTD stability across `32–192 kHz`.
+  - Non-uniform `pharynx_warp` (`0.65..1.45`) shifting pharynx-to-oral length ratio for independent $F_2/F_3$ speaker-character morphing.
+- [x] **Nonlinear Supraglottic Growl / Subharmonics (`growl`) & Oropharyngeal Belting (`belt`)**:
+  - Audio-rate `VentricularValve` aerodynamic oscillator (`sources/ventricular.rs`, *Titze 1988, 1994 / Bailly et al. 2010*) tuned near $f_0/2$ above the glottis, producing authentic rock/blues rasp and Tuvan *kargyraa* period-doubled subharmonics, pressure-coupled with `TwoMassGlottis`.
+  - Active `belt` constrictor (*Titze & Worley 2009*) narrowing the lower pharynx while flaring spread-lip mouth horn geometry and raising larynx height so $F_1$ tracks $2f_0$ on high chest/belt notes.
+- [x] **Sing Pre-Beat Vowel-on-Grid PDC (`sing_pdc`) & 3-Port Studio Mic Rig (`throat_mic`, `studio_mic`, `stereo_width`)**:
+  - Optional `180 ms` DAW Plugin Delay Compensation in `Sing` mode (`sing_pdc`, matching `BEAT_LATENCY`) that measures each syllable's exact consonant-cluster duration (`timing.last.0`), squeezes long clusters proportionally when needed, and schedules onsets *before* the beat while transport runs, locking every vowel nucleus to Ableton's grid while keeping live stopped-transport playing zero-latency.
+  - Separate differentiated radiation taps (`rad_lips`, `rad_nose`, `wall_rad`) in `AirwayNetwork` with `throat_mic` contact-mic sub-fundamental blend, global `studio_mic` proximity/compression across all modes, and 100% mono-compatible mid/side head-baffle `stereo_width`.
+- [x] **UI & Host Automation (`Morph` & `Studio` Encoder Pages)**:
+  - Exposed all Wave A controls as DAW-automatable parameters in `ChimeraParams` and on dedicated `Morph` / `Studio` / `Tone` / `Tongue` encoder pages in `Play` and `Sing` modes with zero layout regressions at `1120x800`.
 
-## Milestone 3 — Producer Workflow & Multi-Voice Extensions
-- [ ] **Sing Lookahead (PDC Toggle)**: Optional ~120 ms reported plugin latency in Sing mode so onset consonants land *before* the beat and vowels lock to Ableton's grid.
-- [ ] **Deterministic Idle Sleep**: Put silent voices to sleep at 0% CPU while keeping clock/phase deterministic.
-- [ ] **Garth's Upcoming ElfChimera Ideas**: Custom vocal/creature morphing, MIDI expression extensions, and integration hooks.
+## Milestone 3 — Wave B: Multi-Throat Polyphony, Physical Talkbox & Bestiary Hybrids
+- [ ] **Multi-Throat Stereo Doubler & 4-Voice SATB Choir**:
+  - Dual-airway physical double-tracker (independent L/R throats with distinct drift seeds, micro-staggered consonant timing, and ±3% tract offset — zero comb filtering).
+  - 4-voice polyphonic SATB choir allocator (`Bass`, `Tenor`, `Alto`, `Soprano` bodies driven from chords or MPE channels).
+- [ ] **Sidechain Physical Talkbox (1973 Heil Talk Box in FDTD)**:
+  - Optional sidechain audio input layout injecting external Ableton synths/guitars/drums into the glottal port of the articulating 3D vocal tract.
+- [ ] **Bestiary in DAW & Syrinx-in-Human-Throat ("True Chimera")**:
+  - Expose `Bestiary` mode inside the DAW plugin and mount the dual-voice avian syrinx (`syrinx.rs`) or creature valves (`valves.rs`) as hybrid excitation sources inside the human vocal tract.
+- [ ] **Haskins Task-Dynamics & Active Obstruent Expansion**:
+  - Optional Tract-Variable Jacobian solver (`Saltzman & Munhall 1989`) + active voiced-stop pharyngeal expansion (`Rothenberg 1968`).

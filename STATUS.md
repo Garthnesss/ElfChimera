@@ -13,5 +13,11 @@
 - Wired all four selectors end-to-end across `chimera-wasm`, `AudioWorklet`, `chimera-plugin` (`ChimeraParams` stepped DAW parameters), and the `Physics` encoder page in `Play` and `Sing` modes.
 - Built universal macOS bundles (`ElfChimera.clap`, `ElfChimera.vst3`, `ElfChimera.component`), installed side-by-side with `CHIMERA` in `~/Library/Audio/Plug-Ins`, and verified `auval -v aumu ElCh ElfW` (`AU VALIDATION SUCCEEDED`), `cargo test --workspace`, `bun run typecheck`, and `bun test tests` (`121/121` pass).
 
+## 2026-11-27 — Milestone 2 (Wave A) Complete: Anatomy Warp, False-Fold Growl/Belt & Studio Rig
+- **Decoupled Anatomy Warp (`tract_scale`, `pharynx_warp`)**: Continuous Elf (`65%`) ↔ Giant (`155%`) vocal-tract length scaling and non-uniform pharynx-to-oral warp (`65%..145%`) decoupled from vocal-fold pitch, Courant-clamped per tube (`pharynx`, `oral`, `nasal`, `piriform`).
+- **Supraglottic Growl (`growl`) & Oropharyngeal Belting (`belt`)**: Added `sources/ventricular.rs` (`VentricularValve`, Titze 1988 mucosal surface-wave + Bailly 2010 tandem-orifice false-fold oscillator locking onto $f_0/2$ subharmonics) and Titze–Worley megaphonic belt constrictor raising $F_1$ + spread-lip horn flare.
+- **Sing Pre-Beat PDC & 3-Port Studio Rig (`throat_mic`, `sing_pdc`, `studio_mic`, `stereo_width`)**: Added differentiated `out_wall` / `out_lips` / `out_nose` taps in `AirwayNetwork`, `180 ms` vowel-aligned `Sing` lookahead PDC during host playback, global `CloseMic` across all modes, and 100% mono-compatible mid/side `StereoBaffle`.
+- Exposed all 8 new parameters across `chimera-wasm`, `chimera-plugin` (`ChimeraParams`), and `Morph` / `Studio` / `Tone` / `Tongue` encoder pages, verified across Rust, WASM, Bun, E2E, `auval`, and `1120x800` layout lint, and installed into `~/Library/Audio/Plug-Ins`.
+
 ## Next Action
-- Audition `ElfChimera` vs. `CHIMERA` side-by-side in Ableton Live and choose the first **Milestone 2 / Milestone 3** target (Haskins Task-Dynamics, oropharyngeal belting, Rothenberg voiced-stop expansion, or Garth's custom ElfChimera ideas).
+- Audition Wave A in Ableton Live, or proceed to **Milestone 3 (Wave B)**: Multi-Throat Stereo Doubler & 4-Voice SATB Choir, Sidechain Physical Talkbox, and Bestiary / Syrinx-in-Human-Throat hybrids.

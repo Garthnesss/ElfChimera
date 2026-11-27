@@ -36,7 +36,31 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 fn params() -> VoiceParams {
-    VoiceParams { vibrato: 35.0, vibrato_rate: 6.0, breath: 8.0, pressed: 0.5, bright: 0.25, breathy: 0.15, rough: 0.1, fry: 0.0, glide: 0.06, ring: 0.0, glottis_model: 0, loss_model: 0, fricative_model: 0, resonance_tuning: 0, restart: true, mpe: true }
+    VoiceParams {
+        vibrato: 35.0,
+        vibrato_rate: 6.0,
+        breath: 8.0,
+        pressed: 0.5,
+        bright: 0.25,
+        breathy: 0.15,
+        rough: 0.1,
+        fry: 0.0,
+        glide: 0.06,
+        ring: 0.0,
+        glottis_model: 0,
+        loss_model: 0,
+        fricative_model: 0,
+        resonance_tuning: 0,
+        tract_scale: 1.0,
+        pharynx_warp: 1.0,
+        belt: 0.0,
+        growl: 0.0,
+        throat_mic: 0.0,
+        sing_pdc: false,
+        studio_mic: false,
+        restart: true,
+        mpe: true,
+    }
 }
 
 #[test]
@@ -117,7 +141,7 @@ fn the_audio_threads_path_does_not_allocate() {
         });
         measured(&mut c, &params(), t, &mut buf, &[]);
         shared.ui_note(UiNote { midi: 60, velocity: 96.0, on: false });
-        // a parameter moved (including live physics model switches)
+        // a parameter moved (including live physics model & Wave A morph/studio switches)
         let moved = VoiceParams {
             breathy: 0.1 * round as f32,
             ring: 0.1 * round as f32,
@@ -125,6 +149,13 @@ fn the_audio_threads_path_does_not_allocate() {
             loss_model: round % 2,
             fricative_model: round % 2,
             resonance_tuning: round % 2,
+            tract_scale: 0.85 + 0.1 * round as f32,
+            pharynx_warp: 0.85 + 0.08 * round as f32,
+            belt: 0.2 * round as f32,
+            growl: 0.2 * round as f32,
+            throat_mic: 0.2 * round as f32,
+            sing_pdc: round % 2 == 1,
+            studio_mic: round % 2 == 0,
             mpe: round % 2 == 0,
             ..params()
         };

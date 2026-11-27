@@ -13,7 +13,31 @@ use std::sync::atomic::Ordering;
 const FS: f64 = 44100.0;
 
 fn params() -> VoiceParams {
-    VoiceParams { vibrato: 35.0, vibrato_rate: 6.0, breath: 8.0, pressed: 0.5, bright: 0.25, breathy: 0.15, rough: 0.1, fry: 0.0, glide: 0.06, ring: 0.0, glottis_model: 0, loss_model: 0, fricative_model: 0, resonance_tuning: 0, restart: true, mpe: true }
+    VoiceParams {
+        vibrato: 35.0,
+        vibrato_rate: 6.0,
+        breath: 8.0,
+        pressed: 0.5,
+        bright: 0.25,
+        breathy: 0.15,
+        rough: 0.1,
+        fry: 0.0,
+        glide: 0.06,
+        ring: 0.0,
+        glottis_model: 0,
+        loss_model: 0,
+        fricative_model: 0,
+        resonance_tuning: 0,
+        tract_scale: 1.0,
+        pharynx_warp: 1.0,
+        belt: 0.0,
+        growl: 0.0,
+        throat_mic: 0.0,
+        sing_pdc: false,
+        studio_mic: false,
+        restart: true,
+        mpe: true,
+    }
 }
 
 fn syllables(text: &str) -> Vec<Syllable> {
@@ -350,6 +374,59 @@ fn physics_parameters_reach_the_voice_and_carry_across_body_swaps() {
     assert!(out2.iter().all(|x| x.is_finite()));
     let s2 = &c.engine().voice().source;
     assert_eq!((s2.glottis_model, s2.loss_model, s2.fricative_model, s2.resonance_tuning), (2, 1, 1, 1));
+}
+
+#[test]
+fn sing_pdc_reports_latency_and_aligns_vowels_onto_the_beat_during_playback() {
+    use chimera_plugin::core::SING_LATENCY;
+    let shared = Shared::default();
+    let mut c = core(&shared);
+    shared.send_lyrics(syllables("strong ah"));
+    let pdc = VoiceParams { sing_pdc: true, ..params() };
+
+    // Stopped transport: PDC latency is still reported to the host, while live keyboard playing stays immediate
+    c.begin_block(&pdc, Transport { playing: false, position: Some(0.0), ..Default::default() }, &shared);
+    assert_eq!(c.latency_samples(), (SING_LATENCY * FS).round() as u32);
+    c.event(on(60));
+    let mut buf = vec![0.0f32; 256];
+    c.render(&mut buf);
+    c.event(off(60));
+    c.render(&mut buf);
+
+    // Playing transport: "strong" (3-consonant cluster) and "ah" (pure vowel) align their held vowel
+    // starts to the exact same `clock + SING_LATENCY` grid point!
+    c.reset();
+    let vowel_t0_for = |c: &mut Core, midi: u8| -> f64 {
+        c.begin_block(&pdc, Transport { playing: true, position: Some(1.0), beats: Some(1.0), tempo: Some(120.0), samples: 256 }, &shared);
+        let t_now = c.engine().clock();
+        c.event(on(midi));
+        let pitch_g = c.engine().score().gestures().iter().rev().find(|g| g.label_str() == "vibrato").expect("vibrato gesture on held vowel");
+        // vibrato_gesture starts at vowel_t0 + 0.22
+        let vowel_start = pitch_g.t0 - 0.22;
+        c.event(off(midi));
+        c.render(&mut [0.0; 256]);
+        c.end_block(256, &shared);
+        vowel_start - t_now
+    };
+    let strong_lead = vowel_t0_for(&mut c, 60);
+    let ah_lead = vowel_t0_for(&mut c, 62);
+    assert!((strong_lead - SING_LATENCY).abs() < 0.008, "strong vowel should land at {SING_LATENCY}s: got {strong_lead:.4}s");
+    assert!((ah_lead - SING_LATENCY).abs() < 0.005, "ah vowel should land at {SING_LATENCY}s: got {ah_lead:.4}s");
+}
+
+#[test]
+fn stereo_baffle_is_bit_exact_mono_compatible() {
+    use chimera_plugin::close_mic::StereoBaffle;
+    let mut sb = StereoBaffle::new(48000.0);
+    let mono: Vec<f32> = (0..2048).map(|i| (i as f32 * 0.07).sin() * 0.4 + (i as f32 * 0.23).cos() * 0.2).collect();
+    let (mut l, mut r) = (vec![0.0f32; 2048], vec![0.0f32; 2048]);
+    sb.process_stereo(&mono, &mut l, &mut r, 0.85);
+    let diff: f32 = l.iter().zip(&r).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+    assert!(diff > 0.02, "stereo baffle must decorrelate L and R: max |L-R|={diff}");
+    for i in 0..mono.len() {
+        let mid = 0.5 * (l[i] + r[i]);
+        assert!((mid - mono[i]).abs() < 1e-6, "mono sum drifted at {i}: mid={mid}, mono={}", mono[i]);
+    }
 }
 
 #[test]

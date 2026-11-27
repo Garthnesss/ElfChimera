@@ -13,6 +13,7 @@ use crate::math::{PI, clamp, exp, js_max, js_min, js_sign, js_trunc_i32, pow, sq
 use crate::physics::CM_H2O;
 use crate::sources::glottis::GlottisModel;
 use crate::sources::two_mass::TwoMassGlottis;
+use crate::sources::ventricular::VentricularValve;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -55,15 +56,56 @@ pub struct VoiceSource {
     /// 0 = Off, 1 = Sundberg '75 / Maeda '90 (jaw-tongue coupling + high-note F1≥f0)
     #[serde(default)]
     pub resonance_tuning: u8,
+    /// Decoupled vocal-tract length multiplier (1.0 = body default, <1 = Elf/Pixie, >1 = Giant)
+    #[serde(default = "default_one")]
+    pub tract_scale: f64,
+    /// Non-uniform pharynx-to-oral length ratio (1.0 = body default)
+    #[serde(default = "default_one")]
+    pub pharynx_warp: f64,
+    /// Oropharyngeal belting constrictor + mouth horn flare 0..1
+    #[serde(default)]
+    pub belt: f64,
+    /// Dynamic ventricular false-fold subharmonic growl 0..1
+    #[serde(default)]
+    pub growl: f64,
+    /// Throat/cheek wall contact-mic sub-fundamental blend 0..1
+    #[serde(default)]
+    pub throat_mic: f64,
 }
 
 fn default_brightness() -> f64 {
     DEFAULT_SOURCE.brightness
 }
 
+fn default_one() -> f64 {
+    1.0
+}
+
 /// `pressure` 7.2 holds what the folds read in vowels, 7.1-7.2 cmH₂O, once the lungs' port stopped taking
 /// its 0.8 (hill-climb log, experiment 30).
-pub const DEFAULT_SOURCE: VoiceSource = VoiceSource { f0: 110.0, glide: 0.06, pressure: 7.2, breathiness: 0.15, tension: 0.5, fry: 0.0, roughness: 0.1, vibrato_depth: 0.0, vibrato_rate: 6.0, drift: 5.0, voiced: true, brightness: 0.25, glottis_model: 0, loss_model: 0, fricative_model: 0, resonance_tuning: 0 };
+pub const DEFAULT_SOURCE: VoiceSource = VoiceSource {
+    f0: 110.0,
+    glide: 0.06,
+    pressure: 7.2,
+    breathiness: 0.15,
+    tension: 0.5,
+    fry: 0.0,
+    roughness: 0.1,
+    vibrato_depth: 0.0,
+    vibrato_rate: 6.0,
+    drift: 5.0,
+    voiced: true,
+    brightness: 0.25,
+    glottis_model: 0,
+    loss_model: 0,
+    fricative_model: 0,
+    resonance_tuning: 0,
+    tract_scale: 1.0,
+    pharynx_warp: 1.0,
+    belt: 0.0,
+    growl: 0.0,
+    throat_mic: 0.0,
+};
 
 /// Vocal effort from the lung pressure (cmH₂O). The folds read 0.8 less than the lungs while the
 /// lungs' port took its share, so `(lungs − 3)/10` was this law on the same folds' pressure. The port's fix
@@ -108,6 +150,16 @@ pub struct SourcePatch {
     pub fricative_model: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resonance_tuning: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tract_scale: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pharynx_warp: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub belt: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub growl: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub throat_mic: Option<f64>,
 }
 
 impl SourcePatch {
@@ -119,13 +171,13 @@ impl SourcePatch {
         macro_rules! set {
             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic);
     }
     pub fn merge(&mut self, o: &SourcePatch) {
         macro_rules! set {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic);
     }
     pub fn from_source(s: &VoiceSource) -> Self {
         SourcePatch {
@@ -145,6 +197,11 @@ impl SourcePatch {
             loss_model: Some(s.loss_model),
             fricative_model: Some(s.fricative_model),
             resonance_tuning: Some(s.resonance_tuning),
+            tract_scale: Some(s.tract_scale),
+            pharynx_warp: Some(s.pharynx_warp),
+            belt: Some(s.belt),
+            growl: Some(s.growl),
+            throat_mic: Some(s.throat_mic),
         }
     }
 }
@@ -232,6 +289,7 @@ pub struct HumanVoice {
     pub airway: HumanAirway,
     pub glottis: crate::sources::glottis::ParametricGlottis,
     pub two_mass: TwoMassGlottis,
+    pub ventricular: VentricularValve,
     pub artic: ArticulatorBank,
     pub source: VoiceSource,
     dec: Decimator,
@@ -307,6 +365,7 @@ impl HumanVoice {
             airway,
             glottis: crate::sources::glottis::ParametricGlottis::new(fs),
             two_mass: TwoMassGlottis::new(fs, body.fold_length, body.scale),
+            ventricular: VentricularValve::new(fs, body.fold_length, body.scale),
             artic: ArticulatorBank::new(),
             source: DEFAULT_SOURCE,
             dec: Decimator::new(m),
@@ -411,6 +470,8 @@ impl HumanVoice {
             FricativeModel::from_u8(s.fricative_model),
             ResonanceTuning::from_u8(s.resonance_tuning),
         );
+        self.airway.set_warp_and_belt(s.tract_scale, s.pharynx_warp, s.belt);
+        self.ventricular.growl = clamp(s.growl, 0.0, 1.0);
         let g = &mut self.glottis.params;
         g.model = GlottisModel::from_u8(s.glottis_model);
         let k2 = self.airway.body.scale * self.airway.body.scale;
@@ -439,9 +500,10 @@ impl HumanVoice {
         // the closure from there, and shortens or lengthens the closing phase: 0 closes as softly as
         // the model allows, 1 about as abruptly as a pressed voice.
         let bright = s.brightness - DEFAULT_SOURCE.brightness;
+        let belt = clamp(s.belt, 0.0, 1.0);
         let by_tension = 0.4 * s.tension + 1.375 * js_max(0.0, s.tension - 0.6);
-        g.closure_sharpness = clamp(by_tension + 0.8 * bright, 0.0, 1.0);
-        g.skew = 0.56 + 0.16 * s.tension + 0.2 * bright;
+        g.closure_sharpness = clamp(by_tension + 0.8 * bright + 0.28 * belt, 0.0, 1.0);
+        g.skew = 0.56 + 0.16 * s.tension + 0.2 * bright + 0.08 * belt;
         g.fry = s.fry;
         // Jitter of a healthy, trained voice at the default roughness (0.1): about 0.45 %, well
         // under the clinical threshold (MDVP: 1.04 %).
@@ -483,18 +545,32 @@ impl HumanVoice {
                 // takes beyond the lower airways' own, a passive R_dc + R·s/(s + ωc)
                 self.lung_flow += lung_coef * (net.u[lung_port] - self.lung_flow);
                 net.set_fixed_pressure(lungs, self.p_lung_now + lung_excess * self.lung_flow);
-                let a = if GlottisModel::from_u8(self.source.glottis_model) == GlottisModel::TwoMass {
-                    let area = self.two_mass.next(net.p[sub_node], net.p[supra]);
+                let growl_on = self.ventricular.growl > 1e-6;
+                let p_down = if growl_on { self.ventricular.p_intra } else { net.p[supra] };
+                let a_raw = if GlottisModel::from_u8(self.source.glottis_model) == GlottisModel::TwoMass {
+                    let area = self.two_mass.next(net.p[sub_node], p_down);
                     self.glottis.f0_now = self.two_mass.f0_now;
                     self.glottis.voicing = self.two_mass.voicing;
                     self.glottis.area = area;
                     self.glottis.set_cycle_phase(self.two_mass.cycle_phase());
                     area
                 } else {
-                    self.glottis.next(net.p[sub_node] - net.p[supra])
+                    self.glottis.next(net.p[sub_node] - p_down)
+                };
+                let a = if growl_on {
+                    let eff = self.ventricular.step(a_raw, net.p[sub_node], net.p[supra], net.u[gp], self.glottis.f0_now);
+                    self.glottis.area = eff;
+                    eff
+                } else {
+                    a_raw
                 };
                 net.set_port_area(gp, a);
-                let y = net.step();
+                let raw_y = net.step();
+                let y = if self.source.throat_mic > 1e-6 {
+                    raw_y + clamp(self.source.throat_mic, 0.0, 1.0) * 2.8 * net.out_wall
+                } else {
+                    raw_y
+                };
                 if self.dec.push(y) {
                     // output sample
                     let mut v = self.dec.value * self.output_gain;
@@ -600,6 +676,8 @@ impl HumanVoice {
         // Sundberg (1975) high-note resonance tuning: when f0 rises past ~240 Hz, singers widen jaw
         // and lip aperture so F1 stays at or above f0, preventing hollow/starved soprano & belt notes.
         let sundberg = ResonanceTuning::from_u8(self.source.resonance_tuning) == ResonanceTuning::Sundberg75;
+        let belt = clamp(self.source.belt, 0.0, 1.0);
+        let belt_on = belt > 1e-6;
         let tune_artic = |mut x: crate::anatomy::human::HumanArtic, f0: f64| -> crate::anatomy::human::HumanArtic {
             if sundberg && f0 > 240.0 {
                 let u = clamp((f0 - 240.0) / 520.0, 0.0, 1.0);
@@ -607,6 +685,17 @@ impl HumanVoice {
                 if x.lip_ap > 0.08 && x.labiodental < 0.25 {
                     x.jaw = js_max(x.jaw, 0.55 + 1.55 * u);
                     x.lip_ap = js_max(x.lip_ap, 0.35 + 1.00 * u);
+                }
+            }
+            if belt_on {
+                x.larynx = clamp(x.larynx + 0.55 * belt, -1.6, 1.6);
+                x.epilarynx = clamp(x.epilarynx + 0.30 * belt, 0.0, 1.0);
+                if x.lip_ap > 0.08 && x.labiodental < 0.25 {
+                    x.jaw = js_max(x.jaw, 0.65 + 1.15 * belt);
+                    x.lip_ap = js_max(x.lip_ap, 0.50 + 0.85 * belt);
+                    x.lip_width = clamp(js_max(x.lip_width, 0.50 + 0.50 * belt), 0.0, 1.0);
+                    x.lip_prot = clamp(x.lip_prot - 0.25 * belt, -0.2, 1.5);
+                    x.tb_y = clamp(x.tb_y - 0.80 * belt, 4.8, 9.2);
                 }
             }
             x
@@ -618,7 +707,7 @@ impl HumanVoice {
             x = tune_artic(self.artic.x, self.f0);
             self.airway.reapply(&x);
         }
-        if sundberg {
+        if sundberg || belt_on {
             self.artic.effective = x;
         }
         self.airway.net.begin_block(self.ctrl_every);
@@ -644,6 +733,7 @@ impl HumanVoice {
         crate::airway::network::tiny(&mut self.gate);
         self.glottis.flush_tiny();
         self.two_mass.flush_tiny();
+        self.ventricular.flush_tiny();
         crate::airway::network::tiny(&mut self.dc_x);
         crate::airway::network::tiny(&mut self.dc_y);
         crate::airway::network::tiny(&mut self.lim_env);
@@ -710,7 +800,7 @@ impl HumanVoice {
         use crate::airway::network::is_denormal;
         let own = [self.gate, self.dc_x, self.dc_y, self.lim_env, self.p_lung_now, self.lung_flow];
         let artic = ArticKey::ALL.iter().filter(|k| is_denormal(self.artic.x.get(**k))).count() + self.artic.v.iter().filter(|v| is_denormal(**v)).count();
-        self.airway.net.denormal_states() + self.glottis.denormal_states() + self.two_mass.denormal_states() + own.iter().filter(|x| is_denormal(**x)).count() + self.flow_sm.iter().filter(|x| is_denormal(**x)).count() + artic
+        self.airway.net.denormal_states() + self.glottis.denormal_states() + self.two_mass.denormal_states() + self.ventricular.denormal_states() + own.iter().filter(|x| is_denormal(**x)).count() + self.flow_sm.iter().filter(|x| is_denormal(**x)).count() + artic
     }
 
     /// Fill a telemetry snapshot and reset the accumulators.

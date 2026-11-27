@@ -18,6 +18,12 @@ All four selectors default to `0` (`Stock` / `Off`) for bit-exact upstream parit
 3. **Fricative (`fricative_model`)**: `0 = Stock` (1-pole obstacle) · `1 = Shadle '85` (dynamic sublingual side-branch cavity for `/ʃ ʒ tʃ dʒ/`, incisor crown baffle, obstacle vs. palatal/velar wall-jet vs. lip spoiler split, and 4-pole `-24 dB/oct` jet rolloff).
 4. **Resonance (`res_tuning`)**: `0 = Off` · `1 = Sundberg '75` (Mermelstein / Maeda jaw-coupled tongue carriage + Sundberg high-pitch $F_1 \ge f_0$ jaw/lip opening).
 
+## Wave A Morph, Growl/Belt & Studio Producer Rig
+
+- **Decoupled Anatomy Warp (`tract_scale`, `pharynx_warp`)**: Scale vocal-tract length (`65% Elf` … `155% Giant`) and pharynx-to-oral ratio (`65% Bright` … `145% Deep`) independently of vocal-fold pitch/mass (`Morph` encoder page & DAW automation).
+- **Supraglottic Growl (`growl`) & Belt (`belt`)**: Self-oscillating Titze/Bailly ventricular false-fold subharmonic valve (`f0 / 2` *kargyraa* & rock growl) and Titze–Worley megaphonic belt constrictor (`Tone` / `Morph` / `Tongue` pages).
+- **3-Port Sub Mic & Studio Rig (`throat_mic`, `sing_pdc`, `studio_mic`, `stereo_width`)**: Differentiated throat/cheek wall contact-mic blend (`Sub mic`), optional `180 ms` Sing pre-beat vowel-on-grid PDC (`On-beat`), global proximity/compressor `Mic FX`, and 100% mono-compatible mid/side head-baffle `Stereo` width (`Studio` page in the DAW plugin).
+
 ## Vision & scope
 
 1. **One instrument**: a physically modeled voice (lungs, vocal folds, throat, mouth). No

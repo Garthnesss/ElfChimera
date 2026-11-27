@@ -6,7 +6,7 @@
 
 use crate::airway::network::{AirwayNetwork, Area, LossModel, NoiseSpec, PortSpec, Tube, TubeSpec};
 use crate::anatomy::human::{HumanArtic, HumanBody, HumanFrame, HumanVocalTract, rest_tip};
-use crate::math::{PI, clamp, exp, js_max, js_min, js_round, smoothstep as smooth, sqrt};
+use crate::math::{PI, clamp, cos, exp, js_max, js_min, js_round, smoothstep as smooth, sqrt};
 use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NASAL, WALL_SOFT, WALL_TRACHEA};
 
 /// Selectable fricative aeroacoustics & anterior cavity model.
@@ -99,6 +99,15 @@ pub struct HumanAirway {
     /// Current target cross-sectional area (cm²) of the dynamic sublingual cavity (0 in Stock).
     pub sublingual_area: f64,
     pub fricative_model: FricativeModel,
+    /// Decoupled overall supraglottal vocal-tract length multiplier (1.0 = body default).
+    pub tract_scale: f64,
+    /// Non-uniform pharynx-to-oral length ratio multiplier (1.0 = body default).
+    pub pharynx_warp: f64,
+    /// Oropharyngeal belting constrictor (0..1; 0 = off).
+    pub belt: f64,
+    na_len_base: f64,
+    fo_len_base: f64,
+    warped_tubes: bool,
     pub lungs: usize,
     pub lung_port: usize,
     /// what the lung port's resistance has over the lower airways' (dyn·s/cm⁵)
@@ -231,6 +240,12 @@ impl HumanAirway {
             sublingual_port,
             sublingual_area: 0.0,
             fricative_model: FricativeModel::Stock,
+            tract_scale: 1.0,
+            pharynx_warp: 1.0,
+            belt: 0.0,
+            na_len_base: na_len,
+            fo_len_base: 2.0 * k,
+            warped_tubes: false,
             lungs,
             lung_port,
             lung_port_excess,
@@ -286,6 +301,13 @@ impl HumanAirway {
         }
     }
 
+    /// Update decoupled vocal-tract length warp and oropharyngeal belt constrictor without allocating.
+    pub fn set_warp_and_belt(&mut self, tract_scale: f64, pharynx_warp: f64, belt: f64) {
+        self.tract_scale = clamp(tract_scale, 0.55, 1.65);
+        self.pharynx_warp = clamp(pharynx_warp, 0.60, 1.50);
+        self.belt = clamp(belt, 0.0, 1.0);
+    }
+
     /// Geometry → targets for the next block. `dt > 0` enables slew limiting.
     pub fn apply(&mut self, a: &HumanArtic, dt: f64) -> &HumanFrame {
         if dt > 0.0 {
@@ -311,6 +333,22 @@ impl HumanAirway {
         let mut f = self.frame.take().unwrap_or_else(|| core::mem::take(&mut self.scratch_frame));
         self.tract.compute(a, &mut f);
         let (ph_len, or_len) = self.tract.resample(a, &f, &mut self.ph_areas, &mut self.or_areas, Some(&mut self.ph_min), Some(&mut self.or_min));
+        if self.belt > 1e-6 {
+            // Titze & Worley (2009) / Chiba & Kajiyama (1941): belting narrows the lower pharynx
+            // near the glottal pressure antinode (u ∈ [0.04, 0.54]) while the oral cavity flares,
+            // turning the tract into a divergent megaphonic horn that raises F1 by 120–250 Hz.
+            let b = self.belt;
+            let n = self.n_ph;
+            for i in 0..n {
+                let u = (i as f64 + 0.5) / n as f64;
+                if u > 0.04 && u < 0.54 {
+                    let w = 0.5 - 0.5 * cos(2.0 * PI * (u - 0.04) / 0.50);
+                    let scale = 1.0 - 0.58 * b * w;
+                    self.ph_areas[i] *= scale;
+                    self.ph_min[i] *= scale;
+                }
+            }
+        }
         if dt > 0.0
             && let Some(base) = &self.base
         {
@@ -391,8 +429,26 @@ impl HumanAirway {
         // (against the teeth) and the UI's overlays map sections to places in the head with them.
         self.ph_len = ph_len;
         self.or_len = or_len;
-        let ph_sim = js_max(ph_len, self.n_ph as f64 * self.dx_stable);
-        let or_sim = js_max(or_len, self.n_or as f64 * self.dx_stable);
+        let warp_active = (self.tract_scale - 1.0).abs() > 1e-6 || (self.pharynx_warp - 1.0).abs() > 1e-6;
+        let (ph_target_len, or_target_len) = if warp_active {
+            let ts = self.tract_scale;
+            let pw = self.pharynx_warp;
+            let na_sim = js_max(self.na_len_base * ts, self.nasal.n as f64 * self.dx_stable);
+            let fo_sim = js_max(self.fo_len_base * ts, self.fossa.n as f64 * self.dx_stable);
+            self.net.set_tube_length(self.nasal, na_sim);
+            self.net.set_tube_length(self.fossa, fo_sim);
+            self.warped_tubes = true;
+            (ph_len * ts * pw, or_len * ts / sqrt(pw))
+        } else {
+            if self.warped_tubes {
+                self.net.set_tube_length(self.nasal, self.na_len_base);
+                self.net.set_tube_length(self.fossa, self.fo_len_base);
+                self.warped_tubes = false;
+            }
+            (ph_len, or_len)
+        };
+        let ph_sim = js_max(ph_target_len, self.n_ph as f64 * self.dx_stable);
+        let or_sim = js_max(or_target_len, self.n_or as f64 * self.dx_stable);
         self.net.set_tube_targets(self.pharynx, &self.ph_areas, Some(ph_sim), Some(&self.ph_min));
         self.net.set_tube_targets(self.oral, &self.or_areas, Some(or_sim), Some(&self.or_min));
         self.net.set_port_target(self.velum_port, f.velum_port);

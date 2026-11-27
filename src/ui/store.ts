@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { engine } from "../audio/AudioEngine.ts";
-import { inPlugin } from "../audio/pluginBridge.ts";
+import { inPlugin, setParam } from "../audio/pluginBridge.ts";
 import { DEFAULT_SOURCE, type VoiceSource } from "../wasm/engine.ts";
 import { NEUTRAL, restTip, type HumanArtic } from "../wasm/engine.ts";
 import { defaultF0, PRESETS, sameBody, type BodyMix } from "./body.ts";
@@ -67,6 +67,11 @@ interface State {
   beat: BeatState;
   /** close-mic sound (proximity bass + compression) in beatbox mode */
   mic: boolean;
+  /** plugin-only studio rig: Sing 140 ms pre-beat PDC, global CloseMic FX, and stereo baffle width */
+  singPdc: boolean;
+  studioMic: boolean;
+  stereoWidth: number;
+  setStudio: (v: { singPdc?: boolean; studioMic?: boolean; stereoWidth?: number }) => void;
   /** hum note for new hum steps: follows the last key played */
   bassNote: number;
   setBeatSteps: (steps: (BeatStep | null)[], preset?: string | null) => void;
@@ -230,6 +235,21 @@ export const useStore = create<State>((set, get) => ({
   },
   beat: { steps: parseBeat(FIRST_BEAT.text), bpm: FIRST_BEAT.bpm, swing: FIRST_BEAT.swing, playing: false, preset: FIRST_BEAT.name, follow: true, following: false, hostBpm: 0 },
   mic: true,
+  singPdc: false,
+  studioMic: false,
+  stereoWidth: 0,
+  setStudio: (v) => {
+    set((s) => ({
+      singPdc: v.singPdc ?? s.singPdc,
+      studioMic: v.studioMic ?? s.studioMic,
+      stereoWidth: v.stereoWidth ?? s.stereoWidth,
+    }));
+    if (inPlugin) {
+      if (v.singPdc !== undefined) setParam("sing_pdc", v.singPdc ? 1 : 0);
+      if (v.studioMic !== undefined) setParam("studio_mic", v.studioMic ? 1 : 0);
+      if (v.stereoWidth !== undefined) setParam("stereo_width", v.stereoWidth);
+    }
+  },
   bassNote: BASS_NOTE,
   setBeatSteps: (steps, preset = null) => {
     set((s) => ({ beat: { ...s.beat, steps, preset } }));

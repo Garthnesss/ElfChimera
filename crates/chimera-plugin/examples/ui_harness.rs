@@ -57,6 +57,13 @@ fn voice_params(v: &HashMap<String, f32>) -> VoiceParams {
         loss_model: g("loss_model").round().clamp(0.0, 1.0) as u8,
         fricative_model: g("fricative_model").round().clamp(0.0, 1.0) as u8,
         resonance_tuning: g("res_tuning").round().clamp(0.0, 1.0) as u8,
+        tract_scale: v.get("tract_scale").copied().unwrap_or(1.0),
+        pharynx_warp: v.get("pharynx_warp").copied().unwrap_or(1.0),
+        belt: g("belt"),
+        growl: g("growl"),
+        throat_mic: g("throat_mic"),
+        sing_pdc: g("sing_pdc") > 0.5,
+        studio_mic: g("studio_mic") > 0.5,
         restart: g("restart") > 0.5,
         mpe: g("mpe") > 0.5,
     }

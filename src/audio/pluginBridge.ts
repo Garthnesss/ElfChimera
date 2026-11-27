@@ -16,7 +16,7 @@ declare global {
 export const inPlugin = typeof window !== "undefined" && window.ipc !== undefined;
 
 /** The host parameter behind each voice setting. Every other setting is saved with the project. */
-export const SOURCE_PARAMS: Record<string, string> = { pressure: "breath", tension: "pressed", brightness: "bright", breathiness: "breathy", roughness: "rough", fry: "fry", glide: "glide", vibratoRate: "vibrato_rate", vibratoDepth: "vibrato", glottisModel: "glottis_model", lossModel: "loss_model", fricativeModel: "fricative_model", resonanceTuning: "res_tuning" };
+export const SOURCE_PARAMS: Record<string, string> = { pressure: "breath", tension: "pressed", brightness: "bright", breathiness: "breathy", roughness: "rough", fry: "fry", glide: "glide", vibratoRate: "vibrato_rate", vibratoDepth: "vibrato", glottisModel: "glottis_model", lossModel: "loss_model", fricativeModel: "fricative_model", resonanceTuning: "res_tuning", tractScale: "tract_scale", pharynxWarp: "pharynx_warp", belt: "belt", growl: "growl", throatMic: "throat_mic" };
 export const ARTIC_PARAMS: Record<string, string> = { epilarynx: "ring" };
 
 /** The output gain parameter's range (dB), which the top bar's 0..1 slider spans. */

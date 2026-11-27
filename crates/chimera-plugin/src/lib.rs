@@ -23,6 +23,7 @@ mod editor;
 pub mod http;
 pub mod speech;
 
+use self::close_mic::StereoBaffle;
 use self::core::{BREATH_MAX, Core, Event, MIN_SAMPLE_RATE, Prepared, Settings, Shared, Transport, VoiceParams};
 
 /// The pronouncing dictionary, parsed once (off the audio thread).
@@ -97,6 +98,30 @@ pub struct ChimeraParams {
     /// jaw–tongue carriage & high-note F1>=f0 opening: 0 Off, 1 Sundberg '75
     #[id = "res_tuning"]
     pub res_tuning: FloatParam,
+    /// decoupled vocal-tract length multiplier (0.65 Elf .. 1.55 Giant)
+    #[id = "tract_scale"]
+    pub tract_scale: FloatParam,
+    /// pharynx-to-oral length ratio (0.65 Bright .. 1.45 Deep)
+    #[id = "pharynx_warp"]
+    pub pharynx_warp: FloatParam,
+    /// oropharyngeal belting constrictor & mouth horn flare
+    #[id = "belt"]
+    pub belt: FloatParam,
+    /// dynamic ventricular false-fold subharmonic growl
+    #[id = "growl"]
+    pub growl: FloatParam,
+    /// throat/cheek wall contact-mic sub-fundamental blend
+    #[id = "throat_mic"]
+    pub throat_mic: FloatParam,
+    /// pre-beat consonant lookahead (140 ms PDC) in Sing mode
+    #[id = "sing_pdc"]
+    pub sing_pdc: FloatParam,
+    /// global close-mic proximity EQ + compressor across all modes
+    #[id = "studio_mic"]
+    pub studio_mic: FloatParam,
+    /// 100% mono-compatible mid/side head-baffle stereo width
+    #[id = "stereo_width"]
+    pub stereo_width: FloatParam,
     /// transport start or a loop puts the lyrics back at the start syllable
     #[id = "restart"]
     pub restart: BoolParam,
@@ -150,6 +175,14 @@ impl Default for ChimeraParams {
             loss_model: choice("Wall Loss", s.loss_model, &["Stock", "Kirchhoff '87"]),
             fricative_model: choice("Fricative Model", s.fricative_model, &["Stock", "Shadle '85"]),
             res_tuning: choice("Resonance Tuning", s.resonance_tuning, &["Off", "Sundberg '75"]),
+            tract_scale: FloatParam::new("Tract Scale", s.tract_scale as f32, FloatRange::Linear { min: 0.65, max: 1.55 }).with_unit(" %").with_value_to_string(formatters::v2s_f32_percentage(0)).with_string_to_value(formatters::s2v_f32_percentage()),
+            pharynx_warp: FloatParam::new("Pharynx Warp", s.pharynx_warp as f32, FloatRange::Linear { min: 0.65, max: 1.45 }).with_unit(" %").with_value_to_string(formatters::v2s_f32_percentage(0)).with_string_to_value(formatters::s2v_f32_percentage()),
+            belt: percent("Belt", s.belt),
+            growl: percent("Growl", s.growl),
+            throat_mic: percent("Throat Mic", s.throat_mic),
+            sing_pdc: choice("Sing On-Beat PDC", 0, &["Live", "On-Beat 180ms"]),
+            studio_mic: choice("Studio Mic FX", 0, &["Off", "On"]),
+            stereo_width: percent("Stereo Width", 0.0),
             restart: BoolParam::new("Restart Lyrics On Play", true),
             mpe: BoolParam::new("MPE", true),
             settings: RwLock::new(Settings::default()),
@@ -175,6 +208,13 @@ impl ChimeraParams {
             loss_model: self.loss_model.value().round().clamp(0.0, 1.0) as u8,
             fricative_model: self.fricative_model.value().round().clamp(0.0, 1.0) as u8,
             resonance_tuning: self.res_tuning.value().round().clamp(0.0, 1.0) as u8,
+            tract_scale: self.tract_scale.value(),
+            pharynx_warp: self.pharynx_warp.value(),
+            belt: self.belt.value(),
+            growl: self.growl.value(),
+            throat_mic: self.throat_mic.value(),
+            sing_pdc: self.sing_pdc.value() > 0.5,
+            studio_mic: self.studio_mic.value() > 0.5,
             restart: self.restart.value(),
             mpe: self.mpe.value(),
         }
@@ -187,11 +227,12 @@ pub struct Chimera {
     /// None until active, and below [`MIN_SAMPLE_RATE`]
     core: Option<Core>,
     mono: Vec<f32>,
+    stereo: StereoBaffle,
 }
 
 impl Default for Chimera {
     fn default() -> Self {
-        Self { params: Arc::new(ChimeraParams::default()), shared: Arc::new(Shared::default()), core: None, mono: Vec::new() }
+        Self { params: Arc::new(ChimeraParams::default()), shared: Arc::new(Shared::default()), core: None, mono: Vec::new(), stereo: StereoBaffle::default() }
     }
 }
 
@@ -249,6 +290,7 @@ impl Plugin for Chimera {
             None => nih_error!("ElfChimera needs a sample rate of at least {MIN_SAMPLE_RATE} Hz; it stays silent"),
         }
         self.mono = vec![0.0; config.max_buffer_size as usize];
+        self.stereo = StereoBaffle::new(fs);
         true
     }
 
@@ -256,6 +298,7 @@ impl Plugin for Chimera {
         if let Some(core) = self.core.as_mut() {
             core.reset();
         }
+        self.stereo.reset();
     }
 
     fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
@@ -309,8 +352,17 @@ impl Plugin for Chimera {
         for x in mono.iter_mut() {
             *x *= util::db_to_gain_fast(params.gain.smoothed.next());
         }
-        for ch in out.iter_mut() {
-            ch.copy_from_slice(mono);
+        let width = params.stereo_width.value();
+        if out.len() >= 2 && width > 1e-5 {
+            let (first, rest) = out.split_at_mut(1);
+            self.stereo.process_stereo(mono, first[0], rest[0], width);
+            for ch in &mut rest[1..] {
+                ch.copy_from_slice(mono);
+            }
+        } else {
+            for ch in out.iter_mut() {
+                ch.copy_from_slice(mono);
+            }
         }
         shared.note_load(started.elapsed().as_nanos() as u64, n);
         ProcessStatus::KeepAlive

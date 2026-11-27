@@ -135,6 +135,16 @@ export interface VoiceSource {
   fricativeModel: number;
   /** 0 Off, 1 Sundberg '75 / Maeda '90 jaw-coupled tongue + high-note F1≥f0 opening */
   resonanceTuning: number;
+  /** Decoupled vocal-tract length multiplier (0.65 Elf … 1.0 stock … 1.55 Giant) */
+  tractScale: number;
+  /** Non-uniform pharynx-to-oral length ratio (0.65 Bright … 1.0 stock … 1.45 Deep) */
+  pharynxWarp: number;
+  /** Oropharyngeal belting constrictor + mouth horn flare 0..1 */
+  belt: number;
+  /** Dynamic ventricular false-fold subharmonic growl 0..1 */
+  growl: number;
+  /** Throat/cheek wall contact-mic sub-fundamental blend 0..1 */
+  throatMic: number;
 }
 
 export interface VoiceTelemetry {

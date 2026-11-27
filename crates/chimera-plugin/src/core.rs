@@ -61,6 +61,9 @@ const SPEECH_LEAD: f64 = 0.03;
 /// What Beatbox reports as latency, and how far after its point on the timeline each hit lands (s):
 /// a little more than the slowest sound's set-up (174 ms). See docs/plugin.md, "Beatbox".
 pub const BEAT_LATENCY: f64 = 0.18;
+/// Optional Sing mode pre-beat lookahead latency (s): matches `BEAT_LATENCY` (180 ms) so Ableton
+/// shifts MIDI notes ahead via PDC with zero latency jump across modes and every vowel lands on the grid.
+pub const SING_LATENCY: f64 = 0.18;
 /// Host notes from this one up hum, this many semitones down; below it they are pads.
 const HUM_FROM: u8 = 60;
 const HUM_DOWN: u8 = 24;
@@ -190,6 +193,13 @@ pub struct VoiceParams {
     pub loss_model: u8,
     pub fricative_model: u8,
     pub resonance_tuning: u8,
+    pub tract_scale: f32,
+    pub pharynx_warp: f32,
+    pub belt: f32,
+    pub growl: f32,
+    pub throat_mic: f32,
+    pub sing_pdc: bool,
+    pub studio_mic: bool,
     pub restart: bool,
     /// MIDI channels 1–15 are MPE note channels, each with its own bend and slide
     pub mpe: bool,
@@ -743,9 +753,13 @@ impl Core {
         self.speech_cursor
     }
 
-    /// The latency to report to the host: only Beatbox has any.
+    /// The latency to report to the host: Beatbox (180 ms) and optional Sing pre-beat PDC (140 ms).
     pub fn latency_samples(&self) -> u32 {
-        if self.mode == Mode::Beatbox { (BEAT_LATENCY * self.engine.sample_rate).round() as u32 } else { 0 }
+        match self.mode {
+            Mode::Beatbox => (BEAT_LATENCY * self.engine.sample_rate).round() as u32,
+            Mode::Sing if self.params.sing_pdc => (SING_LATENCY * self.engine.sample_rate).round() as u32,
+            _ => 0,
+        }
     }
 
     fn apply_params(&mut self) {
@@ -766,6 +780,11 @@ impl Core {
             loss_model: Some(p.loss_model),
             fricative_model: Some(p.fricative_model),
             resonance_tuning: Some(p.resonance_tuning),
+            tract_scale: Some(p.tract_scale as f64),
+            pharynx_warp: Some(p.pharynx_warp as f64),
+            belt: Some(p.belt as f64),
+            growl: Some(p.growl as f64),
+            throat_mic: Some(p.throat_mic as f64),
             ..Default::default()
         });
         self.engine.set_artic(&ArticPatch::default().with(ArticKey::Epilarynx, p.ring as f64), None);
@@ -1235,6 +1254,7 @@ impl Core {
             self.params = *params;
             self.apply_params();
         }
+        self.singer.lookahead = if self.mode == Mode::Sing && self.params.sing_pdc && self.host_playing { SING_LATENCY } else { 0.0 };
         self.follow_transport(transport, shared);
     }
 
@@ -1320,7 +1340,7 @@ impl Core {
             rest = later;
         }
         self.engine.render(rest);
-        if self.mode == Mode::Beatbox && self.mic_on {
+        if (self.mode == Mode::Beatbox && self.mic_on) || self.params.studio_mic {
             self.close_mic.process(out);
         }
     }

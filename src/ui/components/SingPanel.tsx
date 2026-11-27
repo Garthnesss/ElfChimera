@@ -102,12 +102,17 @@ function SongControls() {
   const setSource = useStore((s) => s.setSource);
   const epilarynx = useStore((s) => s.artic.epilarynx);
   const setArtic = useStore((s) => s.setArtic);
+  const singPdc = useStore((s) => s.singPdc);
+  const studioMic = useStore((s) => s.studioMic);
+  const stereoWidth = useStore((s) => s.stereoWidth);
+  const setStudio = useStore((s) => s.setStudio);
   const vibrato = useSing((s) => s.vibrato);
   const setVibrato = useSing((s) => s.setVibrato);
   const tempo = useSing((s) => s.tempo);
   const setTempo = useSing((s) => s.setTempo);
   const key = useSing((s) => s.key);
   const setKey = useSing((s) => s.setKey);
+  const pct = (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" });
   return (
     <EncoderPages
       label="Song voice"
@@ -117,9 +122,9 @@ function SongControls() {
           encoders: [
             { label: "Vibrato", value: vibrato, min: 0, max: 80, step: 1, onChange: (v) => setVibrato(Math.round(v)), format: (v) => ({ value: String(Math.round(v)), unit: "cents" }) },
             { label: "Rate", value: source.vibratoRate, min: 3.5, max: 7.5, onChange: (v) => setSource({ vibratoRate: v }), format: (v) => ({ value: v.toFixed(1), unit: "Hz" }) },
-            { label: "Breathy", value: source.breathiness, min: 0, max: 1, onChange: (v) => setSource({ breathiness: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
+            { label: "Breathy", value: source.breathiness, min: 0, max: 1, onChange: (v) => setSource({ breathiness: v }), format: pct },
             // the singer's ring narrows the tube just above the folds, adding the bright band near 3 kHz
-            { label: "Ring", value: epilarynx, min: 0, max: 1, onChange: (v) => setArtic({ epilarynx: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
+            { label: "Ring", value: epilarynx, min: 0, max: 1, onChange: (v) => setArtic({ epilarynx: v }), format: pct },
           ],
         },
         // the tune's speed and key, from the next time Sing is pressed (the plugin has no tunes: the host plays)
@@ -129,15 +134,39 @@ function SongControls() {
               {
                 name: "Tune",
                 encoders: [
-                  { label: "Tempo", value: tempo, min: 0.5, max: 1.5, step: 0.05, onChange: (v: number) => setTempo(Math.round(v * 20) / 20), format: (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" }) },
+                  { label: "Tempo", value: tempo, min: 0.5, max: 1.5, step: 0.05, onChange: (v: number) => setTempo(Math.round(v * 20) / 20), format: pct },
                   { label: "Key", value: key, min: -12, max: 12, step: 1, onChange: (v: number) => setKey(Math.round(v)), format: (v: number) => ({ value: (v > 0.5 ? "+" : "") + String(Math.round(v)), unit: "semitones" }) },
                 ],
               },
             ]),
         {
           name: "Tone",
-          encoders: [{ label: "Bright", value: source.brightness, min: 0, max: 1, onChange: (v) => setSource({ brightness: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) }],
+          encoders: [
+            { label: "Bright", value: source.brightness, min: 0, max: 1, onChange: (v) => setSource({ brightness: v }), format: pct },
+            { label: "Belt", value: source.belt, min: 0, max: 1, onChange: (v) => setSource({ belt: v }), format: pct },
+            { label: "Growl", value: source.growl, min: 0, max: 1, onChange: (v) => setSource({ growl: v }), format: pct },
+            { label: "Sub mic", value: source.throatMic, min: 0, max: 1, onChange: (v) => setSource({ throatMic: v }), format: pct },
+          ],
         },
+        {
+          name: "Morph",
+          encoders: [
+            { label: "Tract", value: source.tractScale, min: 0.65, max: 1.55, onChange: (v) => setSource({ tractScale: v }), format: pct },
+            { label: "Pharynx", value: source.pharynxWarp, min: 0.65, max: 1.45, onChange: (v) => setSource({ pharynxWarp: v }), format: pct },
+          ],
+        },
+        ...(inPlugin
+          ? [
+              {
+                name: "Studio",
+                encoders: [
+                  { label: "On-beat", value: singPdc ? 1 : 0, min: 0, max: 1, step: 1, onChange: (v: number) => setStudio({ singPdc: Math.round(v) > 0 }), format: (v: number) => (Math.round(v) > 0 ? { value: "PDC", unit: "180ms" } : { value: "LIVE", unit: "0ms" }) },
+                  { label: "Mic FX", value: studioMic ? 1 : 0, min: 0, max: 1, step: 1, onChange: (v: number) => setStudio({ studioMic: Math.round(v) > 0 }), format: (v: number) => (Math.round(v) > 0 ? { value: "ON", unit: "Comp" } : { value: "OFF", unit: "Dry" }) },
+                  { label: "Stereo", value: stereoWidth, min: 0, max: 1, onChange: (v: number) => setStudio({ stereoWidth: v }), format: pct },
+                ],
+              },
+            ]
+          : []),
         physicsEncoderPage(source, setSource),
       ]}
     />

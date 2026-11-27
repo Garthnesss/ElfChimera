@@ -531,6 +531,8 @@ pub struct LiveNoteOn {
     pub tag: f64,
     /// the previous note of a legato pair: its syllable and MIDI note
     pub legato_from: Option<(LiveSyllable, f64)>,
+    /// optional pre-beat PDC budget (s): squeezes long 3-consonant clusters proportionally so the vowel still lands on the beat
+    pub max_lead: Option<f64>,
 }
 
 /// The planner's input for one live note.
@@ -563,8 +565,8 @@ fn push_tail<'a>(out: &mut LiveSegments<'a>, syl: &'a LiveSyllable, body: BodyMi
 /// Key pressed: sing the previous syllable's glide and coda if it is still sounding (legato),
 /// then this syllable's onset, then its vowel held open-ended. Every gesture gets `tag`; the
 /// pitch and vibrato get `tag + 1`, so a melisma can change pitch without ending the vowel.
-/// Appends to `out`.
-pub fn plan_note_on_into(syl: &LiveSyllable, midi: f64, o: &LiveNoteOn, out: &mut Vec<Gesture>) {
+/// Appends to `out` and returns the scheduled vowel nucleus start offset (s, relative to plan 0).
+pub fn plan_note_on_timed_into(syl: &LiveSyllable, midi: f64, o: &LiveNoteOn, out: &mut Vec<Gesture>) -> f64 {
     let hz = midi_to_hz(midi);
     let mut segs = LiveSegments::new();
     if let Some((from, from_midi)) = &o.legato_from {
@@ -576,6 +578,18 @@ pub fn plan_note_on_into(syl: &LiveSyllable, midi: f64, o: &LiveNoteOn, out: &mu
     if let Some(a) = onglide(nucleus) {
         segs.push(live_nucleus_part(a, MEDIAL_GLIDE, hz, syl));
     }
+    if let Some(budget) = o.max_lead {
+        // Planner starts segments at LIVE_T0 + 0.06 = +0.015 s; fit pre-vowel segments inside `budget - 0.021`
+        let pre: f64 = segs.iter().map(|s| s.dur).sum();
+        let room = (budget - 0.021).max(0.02);
+        if pre > room && pre > 0.0 {
+            let scale = room / pre;
+            for s in segs.iter_mut() {
+                s.dur = js_max(MIN_CONSONANT, s.dur * scale);
+                s.vot = s.vot.map(|v| v * scale);
+            }
+        }
+    }
     segs.push(live_nucleus_part(held_vowel(nucleus), HOLD, hz, syl));
     let first = out.len();
     let timing = plan_timed(segs.into_iter(), &PlanOptions { body: o.body, t0: LIVE_T0, f0: Some(hz), intonation: Some(Intonation::Flat), open_end: Some(true), ..Default::default() }, out, None);
@@ -583,6 +597,12 @@ pub fn plan_note_on_into(syl: &LiveSyllable, midi: f64, o: &LiveNoteOn, out: &mu
         g.tag = Some(if g.targets.has(ControlKey::F0) { o.tag + 1.0 } else { o.tag });
     }
     out.push(vibrato_gesture(timing.last.0, timing.last.1, o.vibrato, Some(o.tag + 1.0)));
+    timing.last.0
+}
+
+/// [`plan_note_on_timed_into`] discarding the vowel onset timestamp.
+pub fn plan_note_on_into(syl: &LiveSyllable, midi: f64, o: &LiveNoteOn, out: &mut Vec<Gesture>) {
+    let _ = plan_note_on_timed_into(syl, midi, o, out);
 }
 
 /// Melisma, live: the held vowel moves to a new pitch (release tag + 1 first). Appends to `out`.
@@ -626,7 +646,7 @@ pub struct NoteOnOptions {
 pub fn plan_note_on(syl: &Syllable, midi: f64, o: &NoteOnOptions) -> Vec<Gesture> {
     let mut out = Vec::new();
     let legato_from = o.legato_from.as_ref().map(|l| (LiveSyllable::from(&l.syl), l.midi));
-    plan_note_on_into(&syl.into(), midi, &LiveNoteOn { body: o.body, vibrato: o.vibrato, tag: o.tag, legato_from }, &mut out);
+    plan_note_on_into(&syl.into(), midi, &LiveNoteOn { body: o.body, vibrato: o.vibrato, tag: o.tag, legato_from, max_lead: None }, &mut out);
     out
 }
 

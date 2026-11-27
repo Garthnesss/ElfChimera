@@ -23,6 +23,7 @@ pub mod sources {
     pub mod syrinx;
     pub mod two_mass;
     pub mod valves;
+    pub mod ventricular;
 }
 
 pub mod control {

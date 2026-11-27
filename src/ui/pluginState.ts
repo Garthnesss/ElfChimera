@@ -80,7 +80,22 @@ function adopt(s: Snapshot): void {
   const artic = { ...initial.artic, ...s.settings.artic } as HumanArtic;
   for (const [key, id] of Object.entries(ARTIC_PARAMS)) (artic as unknown as Params)[key] = s.params[id];
   const { mic, ...beat } = s.settings.beat;
-  useStore.setState({ started: true, mode: s.settings.mode, body: s.settings.body, source, artic, tipFree: s.settings.tipFree, volume: dbToVolume(s.params.gain), hold: false, heldNotes: [], mic, beat: { ...beat, playing: false, following: false, hostBpm: 0 } });
+  useStore.setState({
+    started: true,
+    mode: s.settings.mode,
+    body: s.settings.body,
+    source,
+    artic,
+    tipFree: s.settings.tipFree,
+    volume: dbToVolume(s.params.gain),
+    singPdc: (s.params.sing_pdc ?? 0) > 0.5,
+    studioMic: (s.params.studio_mic ?? 0) > 0.5,
+    stereoWidth: s.params.stereo_width ?? 0,
+    hold: false,
+    heldNotes: [],
+    mic,
+    beat: { ...beat, playing: false, following: false, hostBpm: 0 },
+  });
   useSing.setState({ lyrics: s.settings.lyrics, syllables: s.syllables, cursor: s.cursor, vibrato: s.params.vibrato });
   linesGeneration = s.speech.generation;
   const { text, ipa, rate } = s.settings.speech;
@@ -103,6 +118,12 @@ function followParams(p: Params): void {
   if (source) patch.source = { ...st.source, ...source };
   if (artic) patch.artic = { ...st.artic, ...artic };
   if (!gestureOpen("gain") && volume !== st.volume) patch.volume = volume;
+  const singPdc = (p.sing_pdc ?? 0) > 0.5;
+  const studioMic = (p.studio_mic ?? 0) > 0.5;
+  const stereoWidth = p.stereo_width ?? 0;
+  if (!gestureOpen("sing_pdc") && singPdc !== st.singPdc) patch.singPdc = singPdc;
+  if (!gestureOpen("studio_mic") && studioMic !== st.studioMic) patch.studioMic = studioMic;
+  if (!gestureOpen("stereo_width") && stereoWidth !== st.stereoWidth) patch.stereoWidth = stereoWidth;
   if (Object.keys(patch).length) useStore.setState(patch);
   if (!gestureOpen("vibrato") && p.vibrato !== useSing.getState().vibrato) useSing.setState({ vibrato: p.vibrato });
 }

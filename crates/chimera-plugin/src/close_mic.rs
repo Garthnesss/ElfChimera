@@ -137,3 +137,107 @@ impl CloseMic {
         }
     }
 }
+
+/// 100% mono-compatible mid/side head-baffle stereo widener (`L = M + w·S`, `R = M − w·S`, so
+/// `(L + R) / 2 == M` identically). Preallocates a 4096-sample ring buffer and two Schroeder
+/// allpass stages; zero heap allocations during rendering.
+#[derive(Clone, Debug)]
+pub struct StereoBaffle {
+    ring: Vec<f64>,
+    pos: usize,
+    tap_a: usize,
+    tap_b: usize,
+    ap1_buf: Vec<f64>,
+    ap1_pos: usize,
+    ap2_buf: Vec<f64>,
+    ap2_pos: usize,
+    hp_x: f64,
+    hp_y: f64,
+    hp_c: f64,
+    lp_y: f64,
+    lp_c: f64,
+}
+
+impl Default for StereoBaffle {
+    fn default() -> Self {
+        Self::new(48000.0)
+    }
+}
+
+impl StereoBaffle {
+    pub fn new(fs: f64) -> Self {
+        let fs = fs.max(8000.0);
+        let len = 4096usize;
+        let tap_a = ((0.0117 * fs).round() as usize).clamp(1, len - 2);
+        let tap_b = ((0.0173 * fs).round() as usize).clamp(1, len - 2);
+        let ap1_len = ((0.0023 * fs).round() as usize).clamp(4, 1024);
+        let ap2_len = ((0.0037 * fs).round() as usize).clamp(4, 1024);
+        StereoBaffle {
+            ring: vec![0.0; len],
+            pos: 0,
+            tap_a,
+            tap_b,
+            ap1_buf: vec![0.0; ap1_len],
+            ap1_pos: 0,
+            ap2_buf: vec![0.0; ap2_len],
+            ap2_pos: 0,
+            hp_x: 0.0,
+            hp_y: 0.0,
+            hp_c: exp(-TWO_PI * 180.0 / fs),
+            lp_y: 0.0,
+            lp_c: 1.0 - exp(-TWO_PI * 5200.0 / fs),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.ring.fill(0.0);
+        self.ap1_buf.fill(0.0);
+        self.ap2_buf.fill(0.0);
+        self.hp_x = 0.0;
+        self.hp_y = 0.0;
+        self.lp_y = 0.0;
+    }
+
+    #[inline]
+    fn allpass(buf: &mut [f64], pos: &mut usize, x: f64, g: f64) -> f64 {
+        let d = buf[*pos];
+        let v = x - g * d;
+        buf[*pos] = v;
+        *pos += 1;
+        if *pos >= buf.len() {
+            *pos = 0;
+        }
+        d + g * v
+    }
+
+    /// Write `mono` into `left` and `right` with mid/side head-baffle width `width` (`0..1`).
+    pub fn process_stereo(&mut self, mono: &[f32], left: &mut [f32], right: &mut [f32], width: f32) {
+        let w = (width as f64).clamp(0.0, 1.0);
+        if w <= 1e-5 {
+            left.copy_from_slice(mono);
+            right.copy_from_slice(mono);
+            return;
+        }
+        let mask = self.ring.len() - 1;
+        let gain = 0.58 * w;
+        for i in 0..mono.len() {
+            let m = mono[i] as f64;
+            self.ring[self.pos] = m;
+            let a = self.ring[(self.pos + self.ring.len() - self.tap_a) & mask];
+            let b = self.ring[(self.pos + self.ring.len() - self.tap_b) & mask];
+            self.pos = (self.pos + 1) & mask;
+
+            let raw = 0.62 * a - 0.54 * b;
+            // Highpass at 180 Hz so sub-bass stays 100% mono-centered
+            let hp = self.hp_c * (self.hp_y + raw - self.hp_x);
+            self.hp_x = raw;
+            self.hp_y = hp;
+            // Pinna air damping above 5.2 kHz
+            self.lp_y += self.lp_c * (hp - self.lp_y);
+            let s1 = Self::allpass(&mut self.ap1_buf, &mut self.ap1_pos, self.lp_y, 0.58);
+            let side = Self::allpass(&mut self.ap2_buf, &mut self.ap2_pos, s1, -0.53) * gain;
+            left[i] = (m + side) as f32;
+            right[i] = (m - side) as f32;
+        }
+    }
+}

@@ -359,6 +359,9 @@ pub struct AirwayNetwork {
     /// radiated volume velocity of each radiator (telemetry)
     pub rad_u: Vec<f64>,
     rad_prev_total: f64,
+    wall_rad_prev: f64,
+    rad_lips_prev: f64,
+    rad_nose_prev: f64,
 
     // --- sources/boundaries ---
     noise: Vec<NoiseSource>,
@@ -382,6 +385,12 @@ pub struct AirwayNetwork {
     pub noise_scale: f64,
     /// last output sample (radiated pressure derivative)
     pub out: f64,
+    /// differentiated wall-radiation tap (throat/cheek contact mic)
+    pub out_wall: f64,
+    /// differentiated primary radiator tap (lips)
+    pub out_lips: f64,
+    /// differentiated secondary radiator tap (nostrils)
+    pub out_nose: f64,
 }
 
 impl AirwayNetwork {
@@ -469,6 +478,9 @@ impl AirwayNetwork {
             rad_l_prev: Vec::new(),
             rad_u: Vec::new(),
             rad_prev_total: 0.0,
+            wall_rad_prev: 0.0,
+            rad_lips_prev: 0.0,
+            rad_nose_prev: 0.0,
             noise: Vec::with_capacity(16),
             noise_next: Vec::with_capacity(16),
             rng: Rng::new(12345),
@@ -483,6 +495,9 @@ impl AirwayNetwork {
             therm_lp_coef: 1.0 - exp((-2.0 * PI * 80.0) / fs),
             noise_scale: 1.0,
             out: 0.0,
+            out_wall: 0.0,
+            out_lips: 0.0,
+            out_nose: 0.0,
         }
     }
 
@@ -719,11 +734,16 @@ impl AirwayNetwork {
             };
         }
         if let Some(length) = length {
-            self.tube_length[t.index] = length;
-            let d = length / t.n as f64;
-            for i in 0..t.n {
-                self.dx_target[t.node(i)] = d;
-            }
+            self.set_tube_length(t, length);
+        }
+    }
+
+    /// Set only the target acoustic length of a tube (leaving its section area targets intact).
+    pub fn set_tube_length(&mut self, t: Tube, length: f64) {
+        self.tube_length[t.index] = length;
+        let d = length / t.n as f64;
+        for i in 0..t.n {
+            self.dx_target[t.node(i)] = d;
         }
     }
 
@@ -808,7 +828,8 @@ impl AirwayNetwork {
         let per_branch = [&self.u, &self.u_visc_lp, &self.mom, &self.rad_ul, &self.rad_u];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
         let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        arrays + noise + is_denormal(self.rad_prev_total) as usize
+        let rad_prev = [self.rad_prev_total, self.wall_rad_prev, self.rad_lips_prev, self.rad_nose_prev].iter().filter(|x| is_denormal(**x)).count();
+        arrays + noise + rad_prev
     }
 
     /// Zero whatever has decayed to nothing, each on its own. The flush above waits for the whole
@@ -839,6 +860,12 @@ impl AirwayNetwork {
             tiny(&mut self.rad_u[r]);
         }
         tiny(&mut self.rad_prev_total);
+        tiny(&mut self.wall_rad_prev);
+        tiny(&mut self.rad_lips_prev);
+        tiny(&mut self.rad_nose_prev);
+        tiny(&mut self.out_wall);
+        tiny(&mut self.out_lips);
+        tiny(&mut self.out_nose);
         for s in self.noise.iter_mut() {
             tiny(&mut s.hp);
             tiny(&mut s.lp1);
@@ -1260,6 +1287,14 @@ impl AirwayNetwork {
                 rad_total += ur;
             }
         }
+        let lips_u = if !self.rad_u.is_empty() { self.rad_u[0] } else { 0.0 };
+        let nose_u = if self.rad_u.len() > 1 { self.rad_u[1] } else { 0.0 };
+        self.out_wall = (wall_rad_sum - self.wall_rad_prev) * inv_t;
+        self.out_lips = (lips_u - self.rad_lips_prev) * inv_t;
+        self.out_nose = (nose_u - self.rad_nose_prev) * inv_t;
+        self.wall_rad_prev = wall_rad_sum;
+        self.rad_lips_prev = lips_u;
+        self.rad_nose_prev = nose_u;
         let out = (rad_total - self.rad_prev_total) * inv_t;
         self.rad_prev_total = rad_total;
         self.out = out;
@@ -1396,5 +1431,11 @@ impl AirwayNetwork {
         self.rad_ul.fill(0.0);
         self.rad_l_prev.fill(0.0);
         self.rad_prev_total = 0.0;
+        self.wall_rad_prev = 0.0;
+        self.rad_lips_prev = 0.0;
+        self.rad_nose_prev = 0.0;
+        self.out_wall = 0.0;
+        self.out_lips = 0.0;
+        self.out_nose = 0.0;
     }
 }

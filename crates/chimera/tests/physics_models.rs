@@ -360,3 +360,127 @@ fn live_switching_all_physics_models_allocates_zero_bytes() {
         "live physics model switching allocated/freed on the audio thread"
     );
 }
+
+#[test]
+fn wave_a_anatomy_warp_growl_belt_and_throat_mic_behave_physically_and_zero_alloc() {
+    use chimera::airway::frequency::{find_peaks, linspace, transfer_function};
+    chimera::init();
+    // 1. Decoupled Anatomy Warp & Belt: measure exact F1/F2 airway transfer-function resonances + finite audio
+    let measure_formants = |tract_scale: f64, pharynx_warp: f64, belt: f64| {
+        let mut e = Engine::new(48000.0);
+        e.set_source(&SourcePatch {
+            f0: Some(150.0),
+            pressure: Some(9.0),
+            vibrato_depth: Some(0.0),
+            drift: Some(0.0),
+            roughness: Some(0.0),
+            tract_scale: Some(tract_scale),
+            pharynx_warp: Some(pharynx_warp),
+            belt: Some(belt),
+            ..Default::default()
+        });
+        e.set_gate(1.0);
+        let mut out = vec![0.0f32; 16000];
+        e.render(&mut out);
+        assert!(out.iter().all(|x| x.is_finite() && x.abs() < 4.0));
+        let aw = &e.voice().airway;
+        let el = aw.net.linear_elements();
+        let freqs = linspace(120.0, 4200.0, 1024);
+        let tf = transfer_function(&el, aw.pharynx.first_node(), &freqs, &[aw.glottis_port]);
+        let peaks = find_peaks(&tf.freqs, &tf.mag, 180.0);
+        assert!(peaks.len() >= 2, "expected at least F1 and F2, got {peaks:?}");
+        let (f1, f2) = (peaks[0].freq, peaks[1].freq);
+        e.set_gate(0.0);
+        let mut rel = vec![0.0f32; 16000];
+        e.render(&mut rel);
+        assert_eq!(e.denormal_states(), 0);
+        (f1, f2)
+    };
+    let (f1_giant, f2_giant) = measure_formants(1.45, 1.30, 0.0);
+    let (f1_stock, f2_stock) = measure_formants(1.0, 1.0, 0.0);
+    let (f1_elf, f2_elf) = measure_formants(0.75, 0.72, 0.0);
+    let (f1_belt, _) = measure_formants(1.0, 1.0, 0.9);
+    assert!(
+        f1_giant < f1_stock - 80.0 && f1_stock < f1_elf - 80.0,
+        "F1 must scale inversely with tract warp: giant={f1_giant:.1} Hz, stock={f1_stock:.1} Hz, elf={f1_elf:.1} Hz"
+    );
+    assert!(
+        f2_giant < f2_stock - 200.0 && f2_stock < f2_elf - 200.0,
+        "F2 must scale inversely with tract/pharynx warp: giant={f2_giant:.1} Hz, stock={f2_stock:.1} Hz, elf={f2_elf:.1} Hz"
+    );
+    assert!(
+        f1_belt > f1_stock + 90.0,
+        "Oropharyngeal belting horn must raise F1 substantially over stock: stock={f1_stock:.1} Hz, belt={f1_belt:.1} Hz"
+    );
+
+    // 2. Ventricular false-fold growl generates f0/2 subharmonic energy on both Parametric and Two-Mass glottis
+    for gm in [0u8, 2u8] {
+        let subharmonic_share = |growl: f64| {
+            let mut e = Engine::new(48000.0);
+            e.set_source(&SourcePatch {
+                f0: Some(200.0),
+                pressure: Some(11.0),
+                vibrato_depth: Some(0.0),
+                drift: Some(0.0),
+                roughness: Some(0.0),
+                glottis_model: Some(gm),
+                growl: Some(growl),
+                ..Default::default()
+            });
+            e.set_gate(1.0);
+            let mut out = vec![0.0f32; 28000];
+            e.render(&mut out);
+            assert!(out.iter().all(|x| x.is_finite()));
+            let tail = &out[12000..];
+            // f0 = 200 Hz -> subharmonic f0/2 = 100 Hz (and 3f0/2 = 300 Hz)
+            let sub_p = band_power(tail, 48000.0, 92.0, 108.0, 9) + band_power(tail, 48000.0, 290.0, 310.0, 9);
+            let f0_p = band_power(tail, 48000.0, 192.0, 208.0, 9);
+            sub_p / f0_p.max(1e-24)
+        };
+        let clean = subharmonic_share(0.0);
+        let growled = subharmonic_share(0.85);
+        assert!(
+            growled > clean * 1.5,
+            "Ventricular growl must raise subharmonic/interharmonic energy (glottis_model={gm}): clean={clean:.5}, growled={growled:.5}"
+        );
+    }
+
+    // 3. Throat contact mic boosts closed-lip nasal/stop wall murmur
+    let closed_rms = |throat_mic: f64| {
+        let mut e = Engine::new(48000.0);
+        // Sealed lips AND sealed velum (voiced stop /b/ occlusion — only wall radiation escapes!)
+        e.set_artic(&ArticPatch::default().with(ArticKey::LipAp, -0.3).with(ArticKey::Velum, -0.2), Some(true));
+        e.set_source(&SourcePatch { f0: Some(110.0), pressure: Some(9.0), throat_mic: Some(throat_mic), ..Default::default() });
+        e.set_gate(1.0);
+        let mut out = vec![0.0f32; 9600];
+        e.render(&mut out);
+        rms(&out[2400..4800])
+    };
+    let dry_stop = closed_rms(0.0);
+    let throat_stop = closed_rms(1.0);
+    assert!(
+        throat_stop > dry_stop * 2.2,
+        "Throat contact mic must boost voiced-stop wall voice bar: dry={dry_stop:.5}, throat={throat_stop:.5}"
+    );
+
+    // 4. Zero heap allocations while sweeping all Wave A parameters live
+    let mut e = Engine::new(48000.0);
+    e.set_gate(1.0);
+    let mut buf = [0.0f32; 256];
+    e.render(&mut buf);
+    let before = ALLOC_COUNT.with(|c| c.get());
+    for step in 0..8 {
+        let u = step as f64 / 7.0;
+        e.set_source(&SourcePatch {
+            tract_scale: Some(0.7 + 0.8 * u),
+            pharynx_warp: Some(1.4 - 0.7 * u),
+            belt: Some(u),
+            growl: Some(1.0 - u),
+            throat_mic: Some(u),
+            ..Default::default()
+        });
+        e.render(&mut buf);
+    }
+    let after = ALLOC_COUNT.with(|c| c.get());
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
+}

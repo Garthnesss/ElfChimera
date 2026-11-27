@@ -74,8 +74,13 @@ export function VoiceControls() {
       ],
     },
     {
-      name: "Pitch",
-      encoders: [{ label: "Glide", value: s.glide, min: 0.005, max: 0.6, log: true, onChange: (v) => setSource({ glide: v }), format: (v) => ({ value: (v * 1000).toFixed(0), unit: "ms" }) }],
+      name: "Morph",
+      encoders: [
+        { label: "Glide", value: s.glide, min: 0.005, max: 0.6, log: true, onChange: (v) => setSource({ glide: v }), format: (v) => ({ value: (v * 1000).toFixed(0), unit: "ms" }) },
+        { label: "Tract", value: s.tractScale, min: 0.65, max: 1.55, onChange: (v) => setSource({ tractScale: v }), format: pct },
+        { label: "Pharynx", value: s.pharynxWarp, min: 0.65, max: 1.45, onChange: (v) => setSource({ pharynxWarp: v }), format: pct },
+        { label: "Belt", value: s.belt, min: 0, max: 1, onChange: (v) => setSource({ belt: v }), format: pct },
+      ],
     },
     {
       name: "Mouth",
@@ -91,6 +96,8 @@ export function VoiceControls() {
       encoders: [
         { label: "Root", value: a.root, min: -0.9, max: 0.9, onChange: (v) => setArtic({ root: v }), format: signedCm },
         { label: "Tip curl", value: a.ttCurl, min: 0, max: 1, onChange: (v) => setArtic({ ttCurl: v }), format: pct },
+        { label: "Growl", value: s.growl, min: 0, max: 1, onChange: (v) => setSource({ growl: v }), format: pct },
+        { label: "Sub mic", value: s.throatMic, min: 0, max: 1, onChange: (v) => setSource({ throatMic: v }), format: pct },
       ],
     },
     {
