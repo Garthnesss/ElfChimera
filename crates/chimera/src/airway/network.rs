@@ -19,6 +19,28 @@
 use crate::math::{PI, Rng, cbrt, exp, js_max, js_min, sqrt};
 use crate::physics::{C_SOUND, MU, NU, RE_CRIT, RHO, RHO_C2, WallParams};
 
+/// Selectable airway boundary-layer attenuation model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LossModel {
+    /// Upstream frequency-frozen viscous drag (700 Hz) with no thermal conduction loss.
+    #[default]
+    Stock = 0,
+    /// Kirchhoff (1868) / Fant (1960) / Sondhi & Schroeter (1987): diffusive √ω high-frequency
+    /// viscous shelf plus AC-coupled wall thermal heat-conduction shunt conductance.
+    Kirchhoff87 = 1,
+}
+
+impl LossModel {
+    #[inline]
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => LossModel::Kirchhoff87,
+            _ => LossModel::Stock,
+        }
+    }
+}
+
 /// Initial cross-sectional area(s) of a tube.
 #[derive(Clone, Debug)]
 pub enum Area {
@@ -186,15 +208,21 @@ pub struct NoiseSpec {
     pub gain: f64,
     pub lowpass_hz: f64,
     pub highpass_hz: f64,
+    /// low-pass filter order (2 = -12 dB/oct Stock, 4 = -24 dB/oct Shadle turbulent jet)
+    pub poles: u8,
 }
 
 impl NoiseSpec {
     pub fn new(src: usize, fwd: usize, bwd: usize, gain: f64) -> Self {
-        NoiseSpec { src, fwd, bwd, gain, lowpass_hz: 7000.0, highpass_hz: 400.0 }
+        NoiseSpec { src, fwd, bwd, gain, lowpass_hz: 7000.0, highpass_hz: 400.0, poles: 2 }
     }
     pub fn band(mut self, lowpass_hz: f64, highpass_hz: f64) -> Self {
         self.lowpass_hz = lowpass_hz;
         self.highpass_hz = highpass_hz;
+        self
+    }
+    pub fn poles(mut self, poles: u8) -> Self {
+        self.poles = poles;
         self
     }
 }
@@ -205,10 +233,13 @@ pub struct NoiseSource {
     pub fwd: usize,
     pub bwd: usize,
     pub gain: f64,
+    pub poles: u8,
     // band-shaping filter state
     hp: f64,
     lp1: f64,
     lp2: f64,
+    lp3: f64,
+    lp4: f64,
     lp_coef: f64,
     hp_coef: f64,
     /// last amplitude (telemetry)
@@ -241,6 +272,9 @@ pub struct AirwayNetwork {
     amin_step: Vec<f64>,
     /// nodes with ≥3 connections get a compliance floor for leapfrog stability
     is_junction: Vec<bool>,
+    /// nodes attached to a dynamically-gated side branch (e.g. sublingual cavity)
+    gated_junction: Vec<bool>,
+    pub sublingual_active: bool,
     inv_lsum: Vec<f64>,
     /// per-sample reciprocal minimum area (jet losses)
     inv_amin: Vec<f64>,
@@ -297,8 +331,10 @@ pub struct AirwayNetwork {
     b_a: Vec<usize>,
     b_b: Vec<usize>,
     b_kind: Vec<u8>,
+    b_gated: Vec<bool>,
     port_specs: Vec<Option<PortSpec>>,
     pub u: Vec<f64>,
+    u_visc_lp: Vec<f64>,
     mom: Vec<f64>,
     l_prev: Vec<f64>,
     /// extra series pressure sources (noise, driven sources), cleared each sample
@@ -337,6 +373,11 @@ pub struct AirwayNetwork {
     pub viscous_scale: f64,
     /// reference angular frequency for frequency-independent viscous loss
     pub viscous_omega: f64,
+    /// boundary-layer loss model (Stock frozen 700 Hz vs Kirchhoff–Sondhi √ω visco-thermal)
+    pub loss_model: LossModel,
+    p_therm_lp: Vec<f64>,
+    visc_lp_coef: f64,
+    therm_lp_coef: f64,
     /// scale on turbulence noise gain
     pub noise_scale: f64,
     /// last output sample (radiated pressure derivative)
@@ -363,6 +404,8 @@ impl AirwayNetwork {
             amin_target: Vec::new(),
             amin_step: Vec::new(),
             is_junction: Vec::new(),
+            gated_junction: Vec::new(),
+            sublingual_active: false,
             inv_lsum: Vec::new(),
             inv_amin: Vec::new(),
             nbr_start: Vec::new(),
@@ -404,8 +447,10 @@ impl AirwayNetwork {
             b_a: Vec::new(),
             b_b: Vec::new(),
             b_kind: Vec::new(),
+            b_gated: Vec::new(),
             port_specs: Vec::new(),
             u: Vec::new(),
+            u_visc_lp: Vec::new(),
             mom: Vec::new(),
             l_prev: Vec::new(),
             psrc: Vec::new(),
@@ -432,6 +477,10 @@ impl AirwayNetwork {
             min_node_area: 0.02,
             viscous_scale: 1.0,
             viscous_omega: 2.0 * PI * 700.0,
+            loss_model: LossModel::Stock,
+            p_therm_lp: Vec::new(),
+            visc_lp_coef: 1.0 - exp((-2.0 * PI * 1400.0) / fs),
+            therm_lp_coef: 1.0 - exp((-2.0 * PI * 80.0) / fs),
             noise_scale: 1.0,
             out: 0.0,
         }
@@ -446,7 +495,7 @@ impl AirwayNetwork {
         self.n_nodes += spec.n;
         // internal branches
         for i in 0..spec.n.saturating_sub(1) {
-            self.push_branch(t.node(i), t.node(i + 1), KIND_SERIES, None);
+            self.push_branch(t.node(i), t.node(i + 1), KIND_SERIES, None, false);
         }
         self.tube_specs.push(spec);
         t
@@ -454,12 +503,18 @@ impl AirwayNetwork {
 
     /// Connect two nodes with series half-section inertance (e.g. tube end to tube end).
     pub fn connect(&mut self, a: usize, b: usize) -> usize {
-        self.push_branch(a, b, KIND_SERIES, None)
+        self.push_branch(a, b, KIND_SERIES, None, false)
     }
 
     /// Connect two nodes through a duct with its own (time-varying) area: glottis, velum port, valves, necks.
     pub fn add_port(&mut self, a: usize, b: usize, spec: PortSpec) -> usize {
-        self.push_branch(a, b, KIND_PORT, Some(spec))
+        self.push_branch(a, b, KIND_PORT, Some(spec), false)
+    }
+
+    /// Connect an optional/selectable side cavity whose junction floor activates only when enabled,
+    /// keeping `Stock` mode bit-identical to networks built without the side cavity.
+    pub fn add_gated_port(&mut self, a: usize, b: usize, spec: PortSpec) -> usize {
+        self.push_branch(a, b, KIND_PORT, Some(spec), true)
     }
 
     /// Add a lumped cavity node (Helmholtz resonator volume) — returns node index.
@@ -483,10 +538,11 @@ impl AirwayNetwork {
         self.rad_nodes.len() - 1
     }
 
-    fn push_branch(&mut self, a: usize, b: usize, kind: u8, spec: Option<PortSpec>) -> usize {
+    fn push_branch(&mut self, a: usize, b: usize, kind: u8, spec: Option<PortSpec>, gated: bool) -> usize {
         self.b_a.push(a);
         self.b_b.push(b);
         self.b_kind.push(kind);
+        self.b_gated.push(gated);
         self.port_specs.push(spec);
         self.b_a.len() - 1
     }
@@ -508,7 +564,9 @@ impl AirwayNetwork {
         self.amin_target = zf(n);
         self.amin_step = zf(n);
         self.is_junction = vec![false; n];
+        self.gated_junction = vec![false; n];
         self.inv_lsum = zf(n);
+        self.p_therm_lp = zf(n);
         self.inv_amin = zf(n);
         self.dx = zf(n);
         self.dx_target = zf(n);
@@ -565,15 +623,22 @@ impl AirwayNetwork {
             self.fixed[k] = true;
         }
         self.u = zf(b);
+        self.u_visc_lp = zf(b);
         self.mom = zf(b);
         self.l_prev = zf(b);
         let mut degree = vec![0usize; n];
+        let mut static_degree = vec![0usize; n];
         for j in 0..b {
             degree[self.b_a[j]] += 1;
             degree[self.b_b[j]] += 1;
+            if !self.b_gated[j] {
+                static_degree[self.b_a[j]] += 1;
+                static_degree[self.b_b[j]] += 1;
+            }
         }
         for k in 0..n {
-            self.is_junction[k] = degree[k] >= 3;
+            self.is_junction[k] = static_degree[k] >= 3;
+            self.gated_junction[k] = degree[k] >= 3;
         }
         self.nbr_start = vec![0; n + 1];
         for k in 0..n {
@@ -739,10 +804,10 @@ impl AirwayNetwork {
 
     /// How many of the states `flush_tiny` looks after are denormal (for tests: none should be).
     pub fn denormal_states(&self) -> usize {
-        let per_node = [&self.p, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2];
-        let per_branch = [&self.u, &self.mom, &self.rad_ul, &self.rad_u];
+        let per_node = [&self.p, &self.p_therm_lp, &self.wall_v, &self.wall_y, &self.vol_src1, &self.vol_src2];
+        let per_branch = [&self.u, &self.u_visc_lp, &self.mom, &self.rad_ul, &self.rad_u];
         let arrays = per_node.iter().chain(per_branch.iter()).map(|a| a.iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
-        let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
+        let noise = self.noise.iter().map(|s| [s.hp, s.lp1, s.lp2, s.lp3, s.lp4, s.level].iter().filter(|x| is_denormal(**x)).count()).sum::<usize>();
         arrays + noise + is_denormal(self.rad_prev_total) as usize
     }
 
@@ -758,6 +823,7 @@ impl AirwayNetwork {
             if !self.fixed[k] {
                 tiny(&mut self.p[k]);
             }
+            tiny(&mut self.p_therm_lp[k]);
             tiny(&mut self.wall_v[k]);
             tiny(&mut self.wall_y[k]);
             tiny(&mut self.vol_src1[k]);
@@ -765,6 +831,7 @@ impl AirwayNetwork {
         }
         for j in 0..self.n_branches {
             tiny(&mut self.u[j]);
+            tiny(&mut self.u_visc_lp[j]);
             tiny(&mut self.mom[j]);
         }
         for r in 0..self.rad_ul.len() {
@@ -776,6 +843,8 @@ impl AirwayNetwork {
             tiny(&mut s.hp);
             tiny(&mut s.lp1);
             tiny(&mut s.lp2);
+            tiny(&mut s.lp3);
+            tiny(&mut s.lp4);
             tiny(&mut s.level);
         }
     }
@@ -791,9 +860,12 @@ impl AirwayNetwork {
                 fwd: s.fwd,
                 bwd: s.bwd,
                 gain: s.gain,
+                poles: s.poles,
                 hp: prev.map_or(0.0, |p| p.hp),
                 lp1: prev.map_or(0.0, |p| p.lp1),
                 lp2: prev.map_or(0.0, |p| p.lp2),
+                lp3: prev.map_or(0.0, |p| p.lp3),
+                lp4: prev.map_or(0.0, |p| p.lp4),
                 lp_coef: 1.0 - exp((-2.0 * PI * s.lowpass_hz) / self.fs),
                 hp_coef: exp((-2.0 * PI * s.highpass_hz) / self.fs),
                 level: 0.0,
@@ -807,12 +879,14 @@ impl AirwayNetwork {
             if !self.fixed[k] {
                 self.p[k] = 0.0;
             }
+            self.p_therm_lp[k] = 0.0;
             self.wall_v[k] = 0.0;
             if self.wall_y[k].abs() < 1e-12 {
                 self.wall_y[k] = 0.0;
             }
         }
         self.u.fill(0.0);
+        self.u_visc_lp.fill(0.0);
         self.mom.fill(0.0);
         self.rad_ul.fill(0.0);
     }
@@ -926,6 +1000,9 @@ impl AirwayNetwork {
         let half_rho = 0.5 * RHO;
         let enable_energy_safe = self.energy_safe;
         let symmetric = self.symmetric_kinetic;
+        let kirchhoff = self.loss_model == LossModel::Kirchhoff87;
+        let visc_lp_c = self.visc_lp_coef;
+        let sub_on = self.sublingual_active;
         {
             // the arrays the branch loop reads, borrowed once (checked indexing costs nothing
             // measurable here, against get_unchecked)
@@ -936,11 +1013,12 @@ impl AirwayNetwork {
             let half_l = &self.half_l[..n];
             let half_r = &self.half_r[..n];
             let is_j = &self.is_junction[..n];
+            let gated_j = &self.gated_junction[..n];
             let p = &self.p[..n];
             let flow_sum = &mut self.flow_sum[..n];
             let inv_lsum = &mut self.inv_lsum[..n];
             let (b_a, b_b, b_kind) = (&self.b_a[..nb], &self.b_b[..nb], &self.b_kind[..nb]);
-            let (u_arr, mom, l_prev, psrc) = (&mut self.u[..nb], &mut self.mom[..nb], &mut self.l_prev[..nb], &self.psrc[..nb]);
+            let (u_arr, u_visc_lp, mom, l_prev, psrc) = (&mut self.u[..nb], &mut self.u_visc_lp[..nb], &mut self.mom[..nb], &mut self.l_prev[..nb], &self.psrc[..nb]);
             let branch_area = &mut self.branch_area[..nb];
             let port_area = &mut self.port_area[..nb];
             let (port_area_step, port_len, port_half, port_slit, port_extra_r, port_kin, port_kex) = (&self.port_area_step[..nb], &self.port_len[..nb], &self.port_half[..nb], &self.port_slit[..nb], &self.port_extra_r[..nb], &self.port_kin[..nb], &self.port_kex[..nb]);
@@ -960,6 +1038,7 @@ impl AirwayNetwork {
                     a_eff = if ma < mb { ma } else { mb };
                     if (if aa < ab { aa } else { ab }) < closed || a_eff < closed {
                         u_arr[j] = 0.0;
+                        u_visc_lp[j] = 0.0;
                         mom[j] = 0.0;
                         branch_area[j] = a_eff;
                         continue;
@@ -996,6 +1075,7 @@ impl AirwayNetwork {
                     a_eff = ap;
                     if ap < closed {
                         u_arr[j] = 0.0;
+                        u_visc_lp[j] = 0.0;
                         mom[j] = 0.0;
                         branch_area[j] = ap;
                         continue;
@@ -1028,8 +1108,14 @@ impl AirwayNetwork {
                 }
                 let lp = l_prev[j];
                 let m0 = if enable_energy_safe && l < lp { l * u_arr[j] } else { mom[j] };
-                let c = p[a] - p[b] + psrc[j] + m0 * inv_t;
-                let bq = l * inv_t + r;
+                let (mut c, mut bq) = (p[a] - p[b] + psrc[j] + m0 * inv_t, l * inv_t + r);
+                if kirchhoff {
+                    // Kirchhoff (1868) / Sondhi & Schroeter (1987): passive Foster high-frequency
+                    // viscous shelf matching √ω boundary-layer growth above 1.4 kHz while keeping DC R.
+                    let r_hf = 1.85 * r;
+                    c += r_hf * u_visc_lp[j];
+                    bq += r_hf;
+                }
                 let u = if c >= 0.0 {
                     if kf > 0.0 { (2.0 * c) / (bq + sqrt(bq * bq + 4.0 * kf * c)) } else { c / bq }
                 } else if kb > 0.0 {
@@ -1038,11 +1124,14 @@ impl AirwayNetwork {
                     c / bq
                 };
                 u_arr[j] = u;
+                if kirchhoff {
+                    u_visc_lp[j] += visc_lp_c * (u - u_visc_lp[j]);
+                }
                 mom[j] = l * u;
                 l_prev[j] = l;
                 flow_sum[a] -= u;
                 flow_sum[b] += u;
-                if is_j[a] | is_j[b] {
+                if is_j[a] | is_j[b] | (sub_on & (gated_j[a] | gated_j[b])) {
                     let il = 1.0 / l;
                     inv_lsum[a] += il;
                     inv_lsum[b] += il;
@@ -1072,6 +1161,9 @@ impl AirwayNetwork {
         let t2 = t * t;
         let mut rad_total = wall_rad_sum;
         let cl = self.closed_area;
+        // Kirchhoff (1868) / Fant (1960) wall heat-conduction shunt factor: (γ − 1)/(ρc²)·√(ω_th·ν/(2·Pr))
+        let therm_unit = if kirchhoff { (0.4 / RHO_C2) * sqrt((2.0 * PI * 1800.0 * NU) / 1.42) } else { 0.0 };
+        let therm_lp_c = self.therm_lp_coef;
         for k in 0..n {
             if self.fixed[k] {
                 continue;
@@ -1099,6 +1191,7 @@ impl AirwayNetwork {
                         self.p[k] += 0.02 * (sum / cnt as f64 - self.p[k]);
                     }
                 }
+                self.p_therm_lp[k] = self.p[k];
                 if rr >= 0 {
                     let rr = rr as usize;
                     // sealed aperture: let the radiated flow die away smoothly (no derivative step)
@@ -1110,15 +1203,29 @@ impl AirwayNetwork {
             }
             let mut c = self.vol[k] / RHO_C2;
             // junction stability: local breathing mode ω² ≈ ΣL⁻¹/C must satisfy T²ω² ≤ 2.4
-            if self.is_junction[k] && self.enable_junction_floor {
+            if (self.is_junction[k] || (sub_on && self.gated_junction[k])) && self.enable_junction_floor {
                 let c_min = (t2 * self.inv_lsum[k]) / 2.4;
                 if c < c_min {
                     c = c_min;
                 }
             }
+            let g_th = if kirchhoff {
+                let sa = if self.area[k] > min_a { self.sqrt_a[k] } else { sqrt(min_a) };
+                therm_unit * self.wall_perim[k] * sa * self.dx[k]
+            } else {
+                0.0
+            };
             let r = self.rad_of[k];
             if r < 0 {
-                self.p[k] += (t / c) * self.flow_sum[k];
+                if kirchhoff {
+                    let p_old = self.p[k];
+                    let p_th = self.p_therm_lp[k];
+                    let p_new = (p_old * (c * inv_t) + g_th * p_th + self.flow_sum[k]) / (c * inv_t + g_th);
+                    self.p[k] = p_new;
+                    self.p_therm_lp[k] = p_th + therm_lp_c * (p_new - p_th);
+                } else {
+                    self.p[k] += (t / c) * self.flow_sum[k];
+                }
             } else {
                 let r = r as usize;
                 let a = if self.area[k] > 1e-4 { self.area[k] } else { 1e-4 };
@@ -1137,7 +1244,14 @@ impl AirwayNetwork {
                 // unstable at small apertures. U_L lives at integer steps; the node sees its mean.
                 let h = t / (2.0 * lr);
                 let g = 0.5 / rr;
-                let p_new = (p_old * (c * inv_t - 0.5 * h - g) + self.flow_sum[k] - ul_prev) / (c * inv_t + 0.5 * h + g);
+                let p_new = if kirchhoff {
+                    let p_th = self.p_therm_lp[k];
+                    let pn = (p_old * (c * inv_t - 0.5 * h - g) + g_th * p_th + self.flow_sum[k] - ul_prev) / (c * inv_t + 0.5 * h + g + g_th);
+                    self.p_therm_lp[k] = p_th + therm_lp_c * (pn - p_th);
+                    pn
+                } else {
+                    (p_old * (c * inv_t - 0.5 * h - g) + self.flow_sum[k] - ul_prev) / (c * inv_t + 0.5 * h + g)
+                };
                 self.p[k] = p_new;
                 let ul = ul_prev + h * (p_old + p_new);
                 self.rad_ul[r] = ul;
@@ -1169,17 +1283,24 @@ impl AirwayNetwork {
                     amp = (s.gain * scale * x) / (1.0 + x / sat); // bounded growth at very high Re
                 }
             }
-            // white → high-pass (1st order) → 2nd-order low-pass
+            // white → high-pass (1st order) → 2nd-order (Stock) or 4th-order (Shadle) low-pass
             let w = self.rng.bipolar() * 1.732;
             s.hp += (1.0 - s.hp_coef) * (w - s.hp); // s.hp holds a low-passed copy
             let hp_out = w - s.hp;
             s.lp1 += s.lp_coef * (hp_out - s.lp1);
             s.lp2 += s.lp_coef * (s.lp1 - s.lp2);
+            let shaped = if s.poles >= 4 {
+                s.lp3 += s.lp_coef * (s.lp2 - s.lp3);
+                s.lp4 += s.lp_coef * (s.lp3 - s.lp4);
+                s.lp4 * 1.28
+            } else {
+                s.lp2
+            };
             s.level = amp;
             if amp == 0.0 {
                 continue;
             }
-            let v = amp * s.lp2;
+            let v = amp * shaped;
             if u >= 0.0 {
                 self.psrc[s.fwd] += v;
             } else {
@@ -1265,7 +1386,9 @@ impl AirwayNetwork {
     /// Reset all acoustic state.
     pub fn reset(&mut self) {
         self.p.fill(0.0);
+        self.p_therm_lp.fill(0.0);
         self.u.fill(0.0);
+        self.u_visc_lp.fill(0.0);
         self.mom.fill(0.0);
         self.l_prev.fill(0.0);
         self.wall_y.fill(0.0);

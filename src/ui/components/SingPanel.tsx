@@ -14,7 +14,7 @@ import { SpectrumView } from "./SpectrumView.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
 import { EncoderPages } from "./Encoder.tsx";
-import { noteName } from "./VoiceControls.tsx";
+import { noteName, physicsEncoderPage } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
 
 /** epilarynx narrowing for the singer's ring (measured: +3 to +12 dB at 2.4–3.6 kHz, adult male) */
@@ -138,6 +138,7 @@ function SongControls() {
           name: "Tone",
           encoders: [{ label: "Bright", value: source.brightness, min: 0, max: 1, onChange: (v) => setSource({ brightness: v }), format: (v) => ({ value: String(Math.round(v * 100)), unit: "%" }) }],
         },
+        physicsEncoderPage(source, setSource),
       ]}
     />
   );

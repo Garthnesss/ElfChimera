@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Build CHIMERA.clap, CHIMERA.vst3 and CHIMERA.component on macOS, as universal binaries, into
-# target/bundled. All three bundles hold the same dylib: it exports clap_entry, and clap-wrapper
+# Build ElfChimera.clap, ElfChimera.vst3 and ElfChimera.component on macOS, as universal binaries,
+# into target/bundled. All three bundles hold the same dylib: it exports clap_entry, and clap-wrapper
 # adds the VST3 and AUv2 entry points. They're signed with $CHIMERA_SIGN_IDENTITY when it's set
 # (CI, from sign.sh keychain), and ad hoc otherwise.
 #
@@ -30,11 +30,11 @@ mkdir -p "$out"
 bun tools/third-party-notices.ts > "$out/THIRD-PARTY-LICENSES.txt"
 
 bundle() { # extension, Info.plist template
-  local dir="$out/CHIMERA.$1"
+  local dir="$out/ElfChimera.$1"
   rm -rf "$dir"
   mkdir -p "$dir/Contents/MacOS"
   mkdir -p "$dir/Contents/Resources"
-  cp target/libchimera_plugin.universal.dylib "$dir/Contents/MacOS/CHIMERA"
+  cp target/libchimera_plugin.universal.dylib "$dir/Contents/MacOS/ElfChimera"
   cp LICENSE "$out/THIRD-PARTY-LICENSES.txt" "$dir/Contents/Resources/"
   sed "s/@VERSION@/$version/g" "$here/$2" > "$dir/Contents/Info.plist"
   printf 'BNDL????' > "$dir/Contents/PkgInfo"
@@ -54,10 +54,10 @@ if [ "${1:-}" = "--install" ]; then
   base="$HOME/Library/Audio/Plug-Ins"
   for pair in clap:CLAP vst3:VST3 component:Components; do
     mkdir -p "$base/${pair#*:}"
-    rm -rf "$base/${pair#*:}/CHIMERA.${pair%:*}"
-    cp -R "$out/CHIMERA.${pair%:*}" "$base/${pair#*:}/"
+    rm -rf "$base/${pair#*:}/ElfChimera.${pair%:*}"
+    cp -R "$out/ElfChimera.${pair%:*}" "$base/${pair#*:}/"
   done
   # the AU registry caches what it has seen
   killall -9 AudioComponentRegistrar 2>/dev/null || true
-  echo "installed into $base"
+  echo "installed ElfChimera into $base"
 fi

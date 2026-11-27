@@ -42,7 +42,24 @@ impl ParamHost for FakeHost {
 
 fn voice_params(v: &HashMap<String, f32>) -> VoiceParams {
     let g = |id: &str| v.get(id).copied().unwrap_or(0.0);
-    VoiceParams { vibrato: g("vibrato"), vibrato_rate: g("vibrato_rate"), breath: g("breath"), pressed: g("pressed"), bright: g("bright"), breathy: g("breathy"), rough: g("rough"), fry: g("fry"), glide: g("glide"), ring: g("ring"), restart: g("restart") > 0.5, mpe: g("mpe") > 0.5 }
+    VoiceParams {
+        vibrato: g("vibrato"),
+        vibrato_rate: g("vibrato_rate"),
+        breath: g("breath"),
+        pressed: g("pressed"),
+        bright: g("bright"),
+        breathy: g("breathy"),
+        rough: g("rough"),
+        fry: g("fry"),
+        glide: g("glide"),
+        ring: g("ring"),
+        glottis_model: g("glottis_model").round().clamp(0.0, 2.0) as u8,
+        loss_model: g("loss_model").round().clamp(0.0, 1.0) as u8,
+        fricative_model: g("fricative_model").round().clamp(0.0, 1.0) as u8,
+        resonance_tuning: g("res_tuning").round().clamp(0.0, 1.0) as u8,
+        restart: g("restart") > 0.5,
+        mpe: g("mpe") > 0.5,
+    }
 }
 
 /// `seek`'s value when there's nothing to do (a negative f64's bits).

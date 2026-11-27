@@ -85,6 +85,18 @@ pub struct ChimeraParams {
     /// the singer's ring: the tube narrowed just above the folds
     #[id = "ring"]
     pub ring: FloatParam,
+    /// glottal excitation model: 0 Stock, 1 Fant LF '85, 2 Two-Mass '72/'95
+    #[id = "glottis_model"]
+    pub glottis_model: FloatParam,
+    /// airway boundary-layer losses: 0 Stock, 1 Kirchhoff–Sondhi '87
+    #[id = "loss_model"]
+    pub loss_model: FloatParam,
+    /// fricative aeroacoustics: 0 Stock, 1 Shadle '85
+    #[id = "fricative_model"]
+    pub fricative_model: FloatParam,
+    /// jaw–tongue carriage & high-note F1>=f0 opening: 0 Off, 1 Sundberg '75
+    #[id = "res_tuning"]
+    pub res_tuning: FloatParam,
     /// transport start or a loop puts the lyrics back at the start syllable
     #[id = "restart"]
     pub restart: BoolParam,
@@ -102,6 +114,23 @@ fn percent(name: &str, default: f64) -> FloatParam {
     FloatParam::new(name, default as f32, FloatRange::Linear { min: 0.0, max: 1.0 }).with_unit(" %").with_value_to_string(formatters::v2s_f32_percentage(0)).with_string_to_value(formatters::s2v_f32_percentage())
 }
 
+fn choice(name: &str, default: u8, labels: &'static [&'static str]) -> FloatParam {
+    let max = (labels.len().saturating_sub(1)) as f32;
+    FloatParam::new(name, default as f32, FloatRange::Linear { min: 0.0, max })
+        .with_step_size(1.0)
+        .with_value_to_string(Arc::new(move |v| {
+            let idx = (v.round() as isize).clamp(0, labels.len() as isize - 1) as usize;
+            labels[idx].to_string()
+        }))
+        .with_string_to_value(Arc::new(move |t| {
+            let q = t.trim().to_ascii_lowercase();
+            if let Ok(n) = q.parse::<f32>() {
+                return Some(n.round().clamp(0.0, max));
+            }
+            labels.iter().position(|l| l.to_ascii_lowercase().starts_with(&q)).map(|i| i as f32)
+        }))
+}
+
 impl Default for ChimeraParams {
     fn default() -> Self {
         let s = DEFAULT_SOURCE;
@@ -117,6 +146,10 @@ impl Default for ChimeraParams {
             fry: percent("Fry", s.fry),
             glide: FloatParam::new("Glide", s.glide as f32, FloatRange::Skewed { min: 0.005, max: 0.6, factor: FloatRange::skew_factor(-2.0) }).with_unit(" ms").with_value_to_string(Arc::new(|v| format!("{:.0}", v * 1000.0))).with_string_to_value(Arc::new(|t| t.trim().trim_end_matches("ms").trim().parse::<f32>().ok().map(|v| v / 1000.0))),
             ring: percent("Ring", 0.0),
+            glottis_model: choice("Glottis Model", s.glottis_model, &["Stock", "Fant LF '85", "Two-Mass '72"]),
+            loss_model: choice("Wall Loss", s.loss_model, &["Stock", "Kirchhoff '87"]),
+            fricative_model: choice("Fricative Model", s.fricative_model, &["Stock", "Shadle '85"]),
+            res_tuning: choice("Resonance Tuning", s.resonance_tuning, &["Off", "Sundberg '75"]),
             restart: BoolParam::new("Restart Lyrics On Play", true),
             mpe: BoolParam::new("MPE", true),
             settings: RwLock::new(Settings::default()),
@@ -138,6 +171,10 @@ impl ChimeraParams {
             fry: self.fry.value(),
             glide: self.glide.value(),
             ring: self.ring.value(),
+            glottis_model: self.glottis_model.value().round().clamp(0.0, 2.0) as u8,
+            loss_model: self.loss_model.value().round().clamp(0.0, 1.0) as u8,
+            fricative_model: self.fricative_model.value().round().clamp(0.0, 1.0) as u8,
+            resonance_tuning: self.res_tuning.value().round().clamp(0.0, 1.0) as u8,
             restart: self.restart.value(),
             mpe: self.mpe.value(),
         }
@@ -173,9 +210,9 @@ fn core_event(ev: &NoteEvent<()>) -> Option<Event> {
 }
 
 impl Plugin for Chimera {
-    const NAME: &'static str = "CHIMERA";
-    const VENDOR: &'static str = "CHIMERA";
-    const URL: &'static str = "https://github.com/jamesondh/chimera-vocal-synth";
+    const NAME: &'static str = "ElfChimera";
+    const VENDOR: &'static str = "ElfWorks";
+    const URL: &'static str = "https://github.com/Garthnesss/ElfChimera";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -209,7 +246,7 @@ impl Plugin for Chimera {
         self.core = rebuild(&self.params, &self.shared, self.params.voice(), fs);
         match &self.core {
             Some(core) => context.set_latency_samples(core.latency_samples()),
-            None => nih_error!("CHIMERA needs a sample rate of at least {MIN_SAMPLE_RATE} Hz; it stays silent"),
+            None => nih_error!("ElfChimera needs a sample rate of at least {MIN_SAMPLE_RATE} Hz; it stays silent"),
         }
         self.mono = vec![0.0; config.max_buffer_size as usize];
         true
@@ -281,8 +318,8 @@ impl Plugin for Chimera {
 }
 
 impl ClapPlugin for Chimera {
-    const CLAP_ID: &'static str = "com.github.jamesondh.chimera";
-    const CLAP_DESCRIPTION: Option<&'static str> = Some("Physical-modelling singing voice");
+    const CLAP_ID: &'static str = "com.elfworks.elfchimera";
+    const CLAP_DESCRIPTION: Option<&'static str> = Some("Physical-modelling singing voice with selectable classic physics");
     const CLAP_MANUAL_URL: Option<&'static str> = Some(Self::URL);
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
     const CLAP_FEATURES: &'static [ClapFeature] = &[ClapFeature::Instrument, ClapFeature::Synthesizer, ClapFeature::Mono, ClapFeature::Stereo];

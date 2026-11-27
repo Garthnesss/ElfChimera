@@ -2894,10 +2894,13 @@ html.in-browser .resize-grip {
    room to spare for the larger labels: Play's six encoder tabs stay on one row (a second row
    pushed the keys 7 px past the window), and Speak's consonant chart keeps the 15 px symbols in
    shorter cells (its 22 px rows pushed the tube and folds 16 px past it) */
+.in-plugin .enc-tabs {
+  gap: 2px;
+}
 .in-plugin .enc-tab {
-  padding: 4px 5px;
+  padding: 3px 3.5px;
   font-size: 11px;
-  letter-spacing: 0.02em;
+  letter-spacing: 0;
 }
 .in-plugin .ipa-chart td {
   height: 19px;

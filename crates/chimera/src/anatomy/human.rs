@@ -649,6 +649,10 @@ pub struct HumanVocalTract {
     pub contact_tip_n: Vec2,
     pub contact_body_n: Vec2,
     pub area_law: AreaLaw,
+    /// Shadle (1985): narrow dental aperture bounded by upper/lower incisor crown clearance
+    pub incisor_baffle: bool,
+    /// Maeda (1990) / Mermelstein (1973): tongue body rides mandible rotation relative to neutral jaw
+    pub jaw_tongue_coupling: bool,
 }
 
 impl HumanVocalTract {
@@ -669,6 +673,8 @@ impl HumanVocalTract {
             contact_tip_n: v(0.0, -1.0),
             contact_body_n: v(0.0, -1.0),
             area_law: AreaLaw { pharynx: (2.0, 1.4), oral: (2.6, 1.4), front: (2.0, 1.4), ahead: (1.6, 1.4) },
+            incisor_baffle: false,
+            jaw_tongue_coupling: false,
         };
         let p = |x: f64, y: f64| t.p(x, y);
         // posterior pharyngeal wall, bottom → top (curving forward into nasopharynx roof)
@@ -824,9 +830,15 @@ impl HumanVocalTract {
 
         // ---- tongue
         let r = self.body.tongue_radius * k;
-        let b = this.p(a.tb_x, a.tb_y);
+        let mut b = this.p(a.tb_x, a.tb_y);
+        if self.jaw_tongue_coupling {
+            let d_jaw = clamp(a.jaw, -0.2, 3.0) - NEUTRAL.jaw;
+            let d_phi = -0.58 * d_jaw * k / jaw_r;
+            b = rotate_about(b, self.condyle, d_phi);
+        }
         let b0 = this.p(NEUTRAL.tb_x, NEUTRAL.tb_y);
-        let vallecula = add(this.p(0.75, 3.3), v(0.45 * (b.x - b0.x) + a.root * k, 0.3 * (b.y - b0.y) + 0.55 * lar));
+        let root_bulge = if self.jaw_tongue_coupling { -0.18 * (clamp(a.jaw, -0.2, 3.0) - NEUTRAL.jaw) * k } else { 0.0 };
+        let vallecula = add(this.p(0.75, 3.3), v(0.45 * (b.x - b0.x) + a.root * k + root_bulge, 0.3 * (b.y - b0.y) + 0.55 * lar));
         let epi_base = add(this.p(0.3, 2.4), v(0.0, lar));
         let epi_tip = add(this.p(0.0, 4.5), v(0.35 * (vallecula.x - 0.75 * k), lar * 0.8 + 0.15 * (b.y - b0.y)));
         let th_b = 200.0 * DEG;
@@ -1197,7 +1209,12 @@ impl HumanVocalTract {
             } else {
                 // behind the incisors: dental arch; in front: elliptical lip slit of width lipW
                 let u = clamp((g.mid.x - teeth_x) / (0.45 * k), 0.0, 1.0);
-                let dental = a_f * pow(g.d, b_f);
+                let dental = if self.incisor_baffle {
+                    let d_inc = js_min(g.d, (0.14 + 0.72 * js_max(0.0, a.jaw)) * k);
+                    1.35 * k * pow(js_max(0.0, d_inc), 1.15)
+                } else {
+                    a_f * pow(g.d, b_f)
+                };
                 let lip = (PI / 4.0) * g.d * lip_w;
                 g.area = lerp(dental, lip, u);
             }

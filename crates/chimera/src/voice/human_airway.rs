@@ -4,10 +4,53 @@
 //! Applies HumanArtic configurations (geometry → area function → tube targets) and manages
 //! the turbulence noise sources at constrictions and the teeth.
 
-use crate::airway::network::{AirwayNetwork, Area, NoiseSpec, PortSpec, Tube, TubeSpec};
-use crate::anatomy::human::{HumanArtic, HumanBody, HumanFrame, HumanVocalTract};
-use crate::math::{PI, exp, js_max, js_min, js_round, smoothstep as smooth, sqrt};
+use crate::airway::network::{AirwayNetwork, Area, LossModel, NoiseSpec, PortSpec, Tube, TubeSpec};
+use crate::anatomy::human::{HumanArtic, HumanBody, HumanFrame, HumanVocalTract, rest_tip};
+use crate::math::{PI, clamp, exp, js_max, js_min, js_round, smoothstep as smooth, sqrt};
 use crate::physics::{C_SOUND, CM_H2O, RHO, WALL_NASAL, WALL_SOFT, WALL_TRACHEA};
+
+/// Selectable fricative aeroacoustics & anterior cavity model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum FricativeModel {
+    /// Upstream CHIMERA 2-pole turbulence filter and open dental arch.
+    #[default]
+    Stock = 0,
+    /// Shadle (1985, 1990) + Badin et al. (1995): dynamic sublingual side-branch cavity,
+    /// incisor crown baffle, obstacle vs. palatal/velar wall-jet split, and 4-pole jet rolloff.
+    Shadle85 = 1,
+}
+
+impl FricativeModel {
+    #[inline]
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => FricativeModel::Shadle85,
+            _ => FricativeModel::Stock,
+        }
+    }
+}
+
+/// Selectable vocal-tract jaw coupling & high-note resonance tuning model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ResonanceTuning {
+    /// Upstream skull-fixed tongue body and pitch-independent vowel targets.
+    #[default]
+    Off = 0,
+    /// Mermelstein (1973) / Maeda (1990) jaw-coupled tongue carriage + Sundberg (1975) high-note F1≥f0 tuning.
+    Sundberg75 = 1,
+}
+
+impl ResonanceTuning {
+    #[inline]
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => ResonanceTuning::Sundberg75,
+            _ => ResonanceTuning::Off,
+        }
+    }
+}
 
 /// The teeth source's band tops out at f = St·u/δ, the jet's speed and eddy size where it meets the
 /// teeth. St is of order 1 for a near-circular jet such as /s/ or /ʃ/ (Krane 2005, JASA 118, eq. 13),
@@ -51,6 +94,11 @@ pub struct HumanAirway {
     pub oral: Tube,
     pub nasal: Tube,
     pub fossa: Tube,
+    pub sublingual: Tube,
+    pub sublingual_port: usize,
+    /// Current target cross-sectional area (cm²) of the dynamic sublingual cavity (0 in Stock).
+    pub sublingual_area: f64,
+    pub fricative_model: FricativeModel,
     pub lungs: usize,
     pub lung_port: usize,
     /// what the lung port's resistance has over the lower airways' (dyn·s/cm⁵)
@@ -164,6 +212,11 @@ impl HumanAirway {
         net.add_port(nasal.node(js_round(n_na as f64 * 0.45) as usize), sinus, PortSpec::new(0.12 * k * k, 0.5 * k).kinetic(0.0, 0.0).no_half_sections());
         let rad_lips = net.add_radiation(oral.last_node());
         let rad_nose = net.add_radiation(nasal.last_node());
+        // Shadle (1985) sublingual cavity: closed side-branch behind the lower incisors, sealed
+        // (`area = 0`) in Stock mode and opened dynamically under raised tongue-blade postures in Shadle85.
+        let n_sub = js_max(1.0, js_min(2.0, (1.55 * k / dx_min).floor())) as usize;
+        let sublingual = net.add_tube(TubeSpec::new("sublingual", n_sub, 1.55 * k, Area::Uniform(0.0)).wall(Some(WALL_SOFT)).perimeter(1.4));
+        let sublingual_port = net.add_gated_port(oral.node(n_or.saturating_sub(2)), sublingual.first_node(), PortSpec::new(0.0, 0.35 * k).kinetic(0.25, 0.8));
         net.finalize();
         HumanAirway {
             net,
@@ -174,6 +227,10 @@ impl HumanAirway {
             oral,
             nasal,
             fossa,
+            sublingual,
+            sublingual_port,
+            sublingual_area: 0.0,
+            fricative_model: FricativeModel::Stock,
             lungs,
             lung_port,
             lung_port_excess,
@@ -211,6 +268,22 @@ impl HumanAirway {
     #[inline]
     pub fn branch_of(&self, t: Tube, i: isize) -> usize {
         t.branch(i.clamp(0, t.n as isize - 2) as usize)
+    }
+
+    /// Switch active boundary-loss, fricative aeroacoustics, and jaw-resonance models without allocating.
+    pub fn set_physics_models(&mut self, loss: LossModel, fric: FricativeModel, res: ResonanceTuning) {
+        self.net.loss_model = loss;
+        self.fricative_model = fric;
+        let shadle = fric == FricativeModel::Shadle85;
+        self.net.sublingual_active = shadle;
+        self.tract.incisor_baffle = shadle;
+        self.tract.jaw_tongue_coupling = res == ResonanceTuning::Sundberg75;
+        if !shadle {
+            self.sublingual_area = 0.0;
+            let zeros = [0.0; 2];
+            self.net.set_tube_targets(self.sublingual, &zeros[..self.sublingual.n], None, None);
+            self.net.set_port_target(self.sublingual_port, 0.0);
+        }
     }
 
     /// Geometry → targets for the next block. `dt > 0` enables slew limiting.
@@ -323,6 +396,20 @@ impl HumanAirway {
         self.net.set_tube_targets(self.pharynx, &self.ph_areas, Some(ph_sim), Some(&self.ph_min));
         self.net.set_tube_targets(self.oral, &self.or_areas, Some(or_sim), Some(&self.or_min));
         self.net.set_port_target(self.velum_port, f.velum_port);
+        if self.fricative_model == FricativeModel::Shadle85 {
+            // Shadle (1985) / Espy-Wilson (1992): elevating and retracting the tongue tip/blade
+            // opens a sublingual cavity behind the lower teeth (~2.5-3.4 kHz side-branch pole/zero).
+            let k2 = self.body.scale * self.body.scale;
+            let rest = rest_tip(a.jaw, a.tb_x, a.tb_y);
+            let lift = smooth(0.25, 1.15, a.tt_y - rest.y);
+            let space = clamp((1.0 - smooth(5.65, 6.95, a.tt_x)) + 0.55 * a.tt_curl, 0.0, 1.0);
+            let sub_open = lift * (0.20 + 0.80 * space);
+            let sub_area = if sub_open > 0.02 { (0.15 + 0.95 * sub_open) * k2 } else { 0.0 };
+            self.sublingual_area = sub_area;
+            let sub_arr = [sub_area; 2];
+            self.net.set_tube_targets(self.sublingual, &sub_arr[..self.sublingual.n], None, None);
+            self.net.set_port_target(self.sublingual_port, 0.58 * k2 * sub_open);
+        }
         self.update_noise(&f);
         self.frame = Some(f);
         self.frame.as_ref().unwrap()
@@ -331,6 +418,8 @@ impl HumanAirway {
     /// Register turbulence sources: glottis, narrowest supraglottal constriction, teeth obstacle.
     fn update_noise(&mut self, f: &HumanFrame) {
         let g = self.noise_gain;
+        let shadle = self.fricative_model == FricativeModel::Shadle85;
+        let poles = if shadle { 4 } else { 2 };
         let mut list = core::mem::take(&mut self.noise_list);
         list.clear();
         // aspiration: jet from the glottis hits the epilarynx/ventricular region
@@ -371,10 +460,21 @@ impl HumanAirway {
             let fwd = to_branch((n_tot - 2).min(min_i + off));
             let bwd = to_branch(0.max(min_i - off));
             if src >= 0 && fwd >= 0 && bwd >= 0 {
-                list.push(NoiseSpec::new(src as usize, fwd as usize, bwd as usize, g.constriction * w_area).band(2600.0, 350.0));
-                // obstacle source: a narrow anterior jet impinging on the incisors (sibilants)
                 let s_min = if min_i < n_ph_i { (min_i as f64 + 0.5) * dx_ph } else { self.ph_len + ((min_i - n_ph_i) as f64 + 0.5) * dx_or };
                 let behind = (f.teeth_s - s_min) / self.body.scale;
+                if shadle {
+                    // Shadle (1990) / Badin et al. (1995): palatal, velar and uvular constrictions
+                    // (`behind > 2.6 cm`, e.g. [ç, x, χ]) form a curved grazing wall-jet ~8 dB louder
+                    // and brighter than a free lip/blade spoiler, rescuing them from glottal aspiration.
+                    let wall_jet = smooth(2.6, 4.4, behind);
+                    let lip_spoiler = 1.0 - smooth(0.4, 1.2, behind);
+                    let c_gain = g.constriction * w_area * (1.0 + 1.85 * wall_jet - 0.15 * lip_spoiler);
+                    let c_top = 2600.0 + 1300.0 * wall_jet + 1200.0 * lip_spoiler;
+                    list.push(NoiseSpec::new(src as usize, fwd as usize, bwd as usize, c_gain).band(c_top, 350.0).poles(4));
+                } else {
+                    list.push(NoiseSpec::new(src as usize, fwd as usize, bwd as usize, g.constriction * w_area).band(2600.0, 350.0));
+                }
+                // obstacle source: a narrow anterior jet impinging on the incisors (sibilants)
                 // a jet that leaves its channel at the teeth doesn't strike them: /θ/'s narrowest section
                 // sits 0.7-0.9 cm behind them, /s/'s 1.8-1.9 (hill-climb log, experiment 30)
                 let w_dist = smooth(1.0, 1.5, behind) * (1.0 - smooth(2.6, 4.0, behind));
@@ -384,18 +484,15 @@ impl HumanAirway {
                     let teeth_i = n_ph_i + js_min((n_or - 2) as f64, js_max(0.0, js_round((f.teeth_s - self.ph_len) / dx_or))) as isize;
                     let tb = to_branch(teeth_i);
                     if tb >= 0 {
-                        // the band follows the jet as it reaches the teeth: within its core the jet's
-                        // own speed and diameter; past it a wider eddy, slowed as v·D/δ. So /s/ reaches
-                        // higher than /ʃ/, and a stop's narrow first opening is no brighter than the
-                        // channel it opens into. The Re² law sets the source's power, so a wider band
-                        // spreads it thinner.
                         let a_jet = js_max(self.net.branch_area[src as usize], 1e-6);
                         let v_jet = self.net.u[src as usize].abs() / a_jet;
                         let d_jet = 2.0 * sqrt(a_jet / PI);
                         let eddy = js_max(d_jet, JET_SPREAD * (f.teeth_s - s_min));
-                        let top = TEETH_STROUHAL * (v_jet * d_jet / (eddy * eddy));
+                        let st = if shadle { 1.12 } else { TEETH_STROUHAL };
+                        let eff = if shadle { 1.32 } else { 1.0 };
+                        let top = st * (v_jet * d_jet / (eddy * eddy));
                         let spread = sqrt(TEETH_LEVEL_HZ / js_max(top, TEETH_HIGHPASS_HZ));
-                        list.push(NoiseSpec::new(src as usize, tb as usize, bwd as usize, g.teeth * wt * spread).band(top, TEETH_HIGHPASS_HZ));
+                        list.push(NoiseSpec::new(src as usize, tb as usize, bwd as usize, g.teeth * eff * wt * spread).band(top, TEETH_HIGHPASS_HZ).poles(poles));
                     }
                 }
             }

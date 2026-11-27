@@ -1,9 +1,22 @@
-# CHIMERA
+# ElfChimera
 
-A physical-modeling voice synthesizer in the browser. Every sound comes from a simulated
-airway (lungs, vocal folds or syrinx, a branched vocal tract, lips, nose), not from samples.
-The engine is Rust, compiled to WebAssembly for an AudioWorklet; the same code runs natively
-for tests and the `chimera` CLI.
+A physical-modeling voice synthesizer in the browser and DAW (`AUv2`, `VST3`, `CLAP`), forked from [CHIMERA](https://github.com/jamesondh/chimera-vocal-synth) to explore selectable classic 1960s–1990s acoustic & biomechanical voice models alongside the stock FDTD airway. Every sound comes from a simulated airway (lungs, vocal folds or syrinx, a branched vocal tract, sublingual cavity, lips, nose), not from samples.
+
+## Canonical Project Docs
+
+- [PROJECT_TRUTH.md](PROJECT_TRUTH.md): vision, design invariants, and non-destructive upstream parity rules.
+- [ARCHITECTURE.md](ARCHITECTURE.md): FDTD airway, classic physical-modeling upgrades, WASM & DAW plugin bridge.
+- [ROADMAP.md](ROADMAP.md): phased milestones and future physical-modeling explorations.
+- [STATUS.md](STATUS.md): live implementation and verification status.
+
+## Selectable Classic Physics Models (`Physics` Encoder Page & DAW Automation)
+
+All four selectors default to `0` (`Stock` / `Off`) for bit-exact upstream parity and switch live on the audio thread with zero allocations:
+
+1. **Glottis (`glottis_model`)**: `0 = Stock` (raised-cosine) · `1 = Fant LF '85` (exponential return-phase tail & pitch-coordinated $O_q$) · `2 = Two-Mass '72` (Ishizaka–Flanagan 1972 / Story–Titze 1995 self-oscillating mucosal-wave two-mass folds with Pelorson mobile flow separation).
+2. **Wall Loss (`loss_model`)**: `0 = Stock` (frozen 700 Hz viscous) · `1 = Kirchhoff '87` (Kirchhoff / Sondhi–Schroeter $\sqrt{\omega}$ diffusive viscous boundary shelf + AC-coupled wall thermal heat-conduction shunt).
+3. **Fricative (`fricative_model`)**: `0 = Stock` (1-pole obstacle) · `1 = Shadle '85` (dynamic sublingual side-branch cavity for `/ʃ ʒ tʃ dʒ/`, incisor crown baffle, obstacle vs. palatal/velar wall-jet vs. lip spoiler split, and 4-pole `-24 dB/oct` jet rolloff).
+4. **Resonance (`res_tuning`)**: `0 = Off` · `1 = Sundberg '75` (Mermelstein / Maeda jaw-coupled tongue carriage + Sundberg high-pitch $F_1 \ge f_0$ jaw/lip opening).
 
 ## Vision & scope
 

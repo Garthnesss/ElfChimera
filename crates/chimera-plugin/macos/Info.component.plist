@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
-  <string>CHIMERA</string>
+  <string>ElfChimera</string>
   <key>CFBundleIdentifier</key>
-  <string>com.github.jamesondh.chimera.component</string>
+  <string>com.elfworks.elfchimera.component</string>
   <key>CFBundleName</key>
-  <string>CHIMERA</string>
+  <string>ElfChimera</string>
   <key>CFBundleDisplayName</key>
-  <string>CHIMERA</string>
+  <string>ElfChimera</string>
   <key>CFBundlePackageType</key>
   <string>BNDL</string>
   <key>CFBundleSignature</key>
@@ -25,24 +25,24 @@
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>NSHumanReadableCopyright</key>
-  <string>MIT licence. Source: https://github.com/jamesondh/chimera-vocal-synth</string>
+  <string>MIT licence. Source: https://github.com/Garthnesss/ElfChimera</string>
   <key>NSHighResolutionCapable</key>
   <true/>
   <key>AudioComponents</key>
   <array>
     <dict>
       <key>name</key>
-      <string>CHIMERA: Voice</string>
+      <string>ElfWorks: ElfChimera</string>
       <key>description</key>
-      <string>A singing voice grown from a simulated airway</string>
+      <string>A singing voice grown from a simulated airway with selectable classic physics</string>
       <key>factoryFunction</key>
       <string>GetPluginFactoryAUV2</string>
       <key>type</key>
       <string>aumu</string>
       <key>subtype</key>
-      <string>Voic</string>
+      <string>ElCh</string>
       <key>manufacturer</key>
-      <string>Chma</string>
+      <string>ElfW</string>
       <key>version</key>
       <integer>65536</integer>
       <key>sandboxSafe</key>

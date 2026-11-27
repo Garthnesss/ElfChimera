@@ -36,7 +36,7 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 fn params() -> VoiceParams {
-    VoiceParams { vibrato: 35.0, vibrato_rate: 6.0, breath: 8.0, pressed: 0.5, bright: 0.25, breathy: 0.15, rough: 0.1, fry: 0.0, glide: 0.06, ring: 0.0, restart: true, mpe: true }
+    VoiceParams { vibrato: 35.0, vibrato_rate: 6.0, breath: 8.0, pressed: 0.5, bright: 0.25, breathy: 0.15, rough: 0.1, fry: 0.0, glide: 0.06, ring: 0.0, glottis_model: 0, loss_model: 0, fricative_model: 0, resonance_tuning: 0, restart: true, mpe: true }
 }
 
 #[test]
@@ -117,8 +117,17 @@ fn the_audio_threads_path_does_not_allocate() {
         });
         measured(&mut c, &params(), t, &mut buf, &[]);
         shared.ui_note(UiNote { midi: 60, velocity: 96.0, on: false });
-        // a parameter moved
-        let moved = VoiceParams { breathy: 0.1 * round as f32, ring: 0.1 * round as f32, mpe: round % 2 == 0, ..params() };
+        // a parameter moved (including live physics model switches)
+        let moved = VoiceParams {
+            breathy: 0.1 * round as f32,
+            ring: 0.1 * round as f32,
+            glottis_model: round % 3,
+            loss_model: round % 2,
+            fricative_model: round % 2,
+            resonance_tuning: round % 2,
+            mpe: round % 2 == 0,
+            ..params()
+        };
         measured(&mut c, &moved, t, &mut buf, &[]);
         // Play mode and back
         shared.edit(|p| {

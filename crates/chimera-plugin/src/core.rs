@@ -186,6 +186,10 @@ pub struct VoiceParams {
     pub fry: f32,
     pub glide: f32,
     pub ring: f32,
+    pub glottis_model: u8,
+    pub loss_model: u8,
+    pub fricative_model: u8,
+    pub resonance_tuning: u8,
     pub restart: bool,
     /// MIDI channels 1–15 are MPE note channels, each with its own bend and slide
     pub mpe: bool,
@@ -758,6 +762,10 @@ impl Core {
             roughness: Some(p.rough as f64),
             fry: Some(p.fry as f64),
             glide: Some(p.glide as f64),
+            glottis_model: Some(p.glottis_model),
+            loss_model: Some(p.loss_model),
+            fricative_model: Some(p.fricative_model),
+            resonance_tuning: Some(p.resonance_tuning),
             ..Default::default()
         });
         self.engine.set_artic(&ArticPatch::default().with(ArticKey::Epilarynx, p.ring as f64), None);

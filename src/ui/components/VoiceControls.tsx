@@ -1,4 +1,5 @@
 import { useStore } from "../store.ts";
+import type { VoiceSource } from "../../wasm/types.ts";
 import { EncoderPages, type EncoderPage } from "./Encoder.tsx";
 
 const NOTE = ["C", "C♯", "D", "D♯", "E", "F", "F♯", "G", "G♯", "A", "A♯", "B"];
@@ -10,6 +11,39 @@ export const noteName = (f: number) => {
 const pct = (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" });
 const cm = (v: number) => ({ value: v.toFixed(1), unit: "cm" });
 const signedCm = (v: number) => ({ value: `${v >= 0 ? "+" : ""}${v.toFixed(1)}`, unit: "cm" });
+
+const GLOTTIS_FMT: { value: string; unit: string }[] = [
+  { value: "COS", unit: "Stock" },
+  { value: "LF", unit: "Fant 85" },
+  { value: "2M", unit: "Mass 72" },
+];
+const LOSS_FMT: { value: string; unit: string }[] = [
+  { value: "FIX", unit: "Stock" },
+  { value: "K87", unit: "Sondhi" },
+];
+const FRIC_FMT: { value: string; unit: string }[] = [
+  { value: "1P", unit: "Stock" },
+  { value: "S85", unit: "Shadle" },
+];
+const RES_FMT: { value: string; unit: string }[] = [
+  { value: "OFF", unit: "Stock" },
+  { value: "S75", unit: "Sundbg" },
+];
+
+const pickFmt = (table: { value: string; unit: string }[]) => (v: number) => table[Math.min(table.length - 1, Math.max(0, Math.round(v)))];
+
+/** Selectable classic physical-modeling algorithms, shared across Play and Sing encoder pages. */
+export function physicsEncoderPage(s: VoiceSource, setSource: (v: Partial<VoiceSource>) => void): EncoderPage {
+  return {
+    name: "Physics",
+    encoders: [
+      { label: "Glottis", value: s.glottisModel, min: 0, max: 2, step: 1, onChange: (v) => setSource({ glottisModel: Math.round(v) }), format: pickFmt(GLOTTIS_FMT) },
+      { label: "Wall loss", value: s.lossModel, min: 0, max: 1, step: 1, onChange: (v) => setSource({ lossModel: Math.round(v) }), format: pickFmt(LOSS_FMT) },
+      { label: "Fricative", value: s.fricativeModel, min: 0, max: 1, step: 1, onChange: (v) => setSource({ fricativeModel: Math.round(v) }), format: pickFmt(FRIC_FMT) },
+      { label: "Resonance", value: s.resonanceTuning, min: 0, max: 1, step: 1, onChange: (v) => setSource({ resonanceTuning: Math.round(v) }), format: pickFmt(RES_FMT) },
+    ],
+  };
+}
 
 /**
  * Play mode's controls: the voice and the articulators without a handle, four at a time
@@ -68,6 +102,7 @@ export function VoiceControls() {
         { label: "False folds", value: a.ventricular, min: 0, max: 1, onChange: (v) => setArtic({ ventricular: v }), format: pct },
       ],
     },
+    physicsEncoderPage(s, setSource),
   ];
   return <EncoderPages label="Voice" pages={pages} />;
 }

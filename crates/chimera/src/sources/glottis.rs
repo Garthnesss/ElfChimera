@@ -10,8 +10,34 @@
 use crate::math::{Drift, PI, Rng, TAU, clamp, cos, exp, js_max, js_min, pow, sin, smoothstep};
 use crate::physics::CM_H2O;
 
+/// Selectable vocal-fold excitation model.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum GlottisModel {
+    /// Upstream CHIMERA raised-cosine parametric glottal area pulse.
+    #[default]
+    Stock = 0,
+    /// Fant, Liljencrants & Lin (1985 / 1995): exponential return-phase area tail + pitch-tracking OQ.
+    FantLf = 1,
+    /// Ishizaka & Flanagan (1972) + Pelorson (1994) + Story & Titze (1995) self-oscillating two-mass folds.
+    TwoMass = 2,
+}
+
+impl GlottisModel {
+    #[inline]
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => GlottisModel::FantLf,
+            2 => GlottisModel::TwoMass,
+            _ => GlottisModel::Stock,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct GlottisParams {
+    /// active glottal source algorithm
+    pub model: GlottisModel,
     /// fundamental frequency (Hz)
     pub f0: f64,
     /// peak vibratory area (cm²) at full effort
@@ -51,6 +77,7 @@ pub struct GlottisParams {
 }
 
 pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
+    model: GlottisModel::Stock,
     f0: 110.0,
     amplitude: 0.16,
     abduction: 0.0,
@@ -203,17 +230,25 @@ impl ParametricGlottis {
 
         // pulse shape within the cycle
         let mut oq = clamp(p.open_quotient - 0.18 * (p.effort - 0.5), 0.25, 0.98);
+        if p.model == GlottisModel::FantLf {
+            // Fant (1995): open quotient relaxes on low chest pitches (preventing overly pressed low
+            // notes) and stays controlled across F1 crossings before softening in upper head voice.
+            let chest_relax = 0.075 * clamp((210.0 - f0) / 130.0, -0.7, 1.0) * (1.0 - 0.55 * clamp(p.effort, 0.0, 1.0));
+            let head_soft = 0.08 * smoothstep(420.0, 780.0, f0);
+            oq = clamp(oq + chest_relax + head_soft, 0.28, 0.96);
+        }
         // the chink is left out: it's a gap behind folds that still meet
         oq = js_min(0.98, oq + p.open_with_abduction * js_max(0.0, self.static_sm - p.chink));
         if p.fry > 0.0 {
             oq = oq * (1.0 - p.fry) + 0.28 * p.fry;
         }
-        let mut pulse = shape(self.phase, oq, p.skew, p.closure_sharpness);
+        let pulse_fn = if p.model == GlottisModel::FantLf { shape_fant_lf } else { shape };
+        let mut pulse = pulse_fn(self.phase, oq, p.skew, p.closure_sharpness);
         if p.fry > 0.3 {
             // second, weaker pulse shortly after the first (double pulsing typical of fry)
             let ph2 = self.phase - 0.38;
             if ph2 > 0.0 {
-                pulse += 0.55 * smoothstep(0.3, 0.8, p.fry) * shape(ph2, oq * 0.8, p.skew, p.closure_sharpness);
+                pulse += 0.55 * smoothstep(0.3, 0.8, p.fry) * pulse_fn(ph2, oq * 0.8, p.skew, p.closure_sharpness);
             }
         }
         let effort_scale = 0.45 + 0.75 * p.effort;
@@ -230,6 +265,11 @@ impl ParametricGlottis {
 
     pub fn cycle_phase(&self) -> f64 {
         self.phase
+    }
+
+    #[inline]
+    pub fn set_cycle_phase(&mut self, ph: f64) {
+        self.phase = ph;
     }
 
     /// How many of the smoothed values are denormal (for tests: none should be).
@@ -265,4 +305,40 @@ fn shape(ph: f64, oq: f64, skew: f64, sharp: f64) -> f64 {
     let soft = 0.5 + 0.5 * cos(PI * u);
     let hard = cos(0.5 * PI * u);
     soft + (hard - soft) * sharp
+}
+
+/// Fant, Liljencrants & Lin (1985) inspired area pulse with asymmetric closing skew (`Rk`) and an
+/// explicit exponential return phase (`Ra`) after the main excitation point `te`. Introduces a
+/// 1st-order spectral-tilt corner `Fa = 1 / (2π Ta)` controlled by `sharp`, warming soft phonation
+/// while giving pressed/bright phonation a steeper asymmetric LF closing snap than a symmetric cosine.
+#[inline]
+fn shape_fant_lf(ph: f64, oq: f64, skew: f64, sharp: f64) -> f64 {
+    let sh = clamp(sharp, 0.0, 1.0);
+    let inv = 1.0 - sh;
+    // Return-phase fraction Ra: wide on soft/breathy closure, tight on modal-to-pressed closure
+    let ra = 0.008 + 0.16 * inv * inv;
+    let te = oq * (1.0 - 0.55 * ra);
+    let tc = js_min(0.995, te + 1.8 * oq * ra);
+    if ph >= tc {
+        return 0.0;
+    }
+    let s = clamp(skew + 0.08 + 0.12 * sh, 0.42, 0.93);
+    let tp = te * s;
+    let shoulder = 0.12 * (1.0 - 0.90 * sh);
+    if ph < tp {
+        let u = ph / js_max(1e-6, tp);
+        0.5 - 0.5 * cos(PI * u)
+    } else if ph < te {
+        let u = (ph - tp) / js_max(1e-6, te - tp);
+        let soft = 0.5 + 0.5 * cos(PI * u);
+        let snap = 1.0 - pow(u, 1.55 + 1.35 * sh);
+        let main = soft + (snap - soft) * (0.25 + 0.75 * sh);
+        shoulder + (1.0 - shoulder) * main
+    } else {
+        // Exponential return tail from `te` to `tc` (zippering closure along fold depth)
+        let w = (ph - te) / js_max(1e-6, tc - te);
+        let k = 3.6;
+        let tail = (exp(-k * w) - exp(-k)) / (1.0 - exp(-k));
+        shoulder * tail
+    }
 }

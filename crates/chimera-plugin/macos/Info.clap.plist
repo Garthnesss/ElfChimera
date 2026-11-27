@@ -3,13 +3,13 @@
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
-  <string>CHIMERA</string>
+  <string>ElfChimera</string>
   <key>CFBundleIdentifier</key>
-  <string>com.github.jamesondh.chimera.clap</string>
+  <string>com.elfworks.elfchimera.clap</string>
   <key>CFBundleName</key>
-  <string>CHIMERA</string>
+  <string>ElfChimera</string>
   <key>CFBundleDisplayName</key>
-  <string>CHIMERA</string>
+  <string>ElfChimera</string>
   <key>CFBundlePackageType</key>
   <string>BNDL</string>
   <key>CFBundleSignature</key>
@@ -25,7 +25,7 @@
   <key>LSMinimumSystemVersion</key>
   <string>11.0</string>
   <key>NSHumanReadableCopyright</key>
-  <string>MIT licence. Source: https://github.com/jamesondh/chimera-vocal-synth</string>
+  <string>MIT licence. Source: https://github.com/Garthnesss/ElfChimera</string>
   <key>NSHighResolutionCapable</key>
   <true/>
 </dict>

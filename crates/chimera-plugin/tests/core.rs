@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 const FS: f64 = 44100.0;
 
 fn params() -> VoiceParams {
-    VoiceParams { vibrato: 35.0, vibrato_rate: 6.0, breath: 8.0, pressed: 0.5, bright: 0.25, breathy: 0.15, rough: 0.1, fry: 0.0, glide: 0.06, ring: 0.0, restart: true, mpe: true }
+    VoiceParams { vibrato: 35.0, vibrato_rate: 6.0, breath: 8.0, pressed: 0.5, bright: 0.25, breathy: 0.15, rough: 0.1, fry: 0.0, glide: 0.06, ring: 0.0, glottis_model: 0, loss_model: 0, fricative_model: 0, resonance_tuning: 0, restart: true, mpe: true }
 }
 
 fn syllables(text: &str) -> Vec<Syllable> {
@@ -333,6 +333,23 @@ fn a_body_change_swaps_the_voice_and_hands_back_the_old_one() {
     shared.send_voice(Engine::prepare_voice(48000.0, BodyMix::CHILD), BodyMix::CHILD);
     run(&mut c, &shared, &[], 256, |_| 256);
     assert_eq!(c.engine().info().body, BodyMix::FEMALE);
+}
+
+#[test]
+fn physics_parameters_reach_the_voice_and_carry_across_body_swaps() {
+    let shared = Shared::default();
+    let mut c = core(&shared);
+    let phys = VoiceParams { glottis_model: 2, loss_model: 1, fricative_model: 1, resonance_tuning: 1, ..params() };
+    let out = run_with(&mut c, &shared, &phys, &[(0, on(60))], FS as usize / 3, |_| 256);
+    assert!(out.iter().all(|x| x.is_finite()));
+    assert!(peak(&out) > 0.005);
+    let s = &c.engine().voice().source;
+    assert_eq!((s.glottis_model, s.loss_model, s.fricative_model, s.resonance_tuning), (2, 1, 1, 1));
+    shared.send_voice(Engine::prepare_voice(FS, BodyMix::FEMALE), BodyMix::FEMALE);
+    let out2 = run_with(&mut c, &shared, &phys, &[(0, on(69))], FS as usize / 3, |_| 256);
+    assert!(out2.iter().all(|x| x.is_finite()));
+    let s2 = &c.engine().voice().source;
+    assert_eq!((s2.glottis_model, s2.loss_model, s2.fricative_model, s2.resonance_tuning), (2, 1, 1, 1));
 }
 
 #[test]
