@@ -47,7 +47,7 @@ pub struct VoiceSource {
     /// 0 = Stock Cosine, 1 = Fant LF '85, 2 = Two-Mass '72/'95
     #[serde(default)]
     pub glottis_model: u8,
-    /// 0 = Stock (700 Hz), 1 = Kirchhoff–Sondhi '87 (√ω visco-thermal)
+    /// 0 = Stock (700 Hz), 1 = Kirchhoff–Sondhi '87 (approximate √ω visco-thermal)
     #[serde(default)]
     pub loss_model: u8,
     /// 0 = Stock, 1 = Shadle '85 (sublingual cavity + incisor baffle + wall-jet + 4-pole)
@@ -562,6 +562,7 @@ impl HumanVoice {
                     self.glottis.area = eff;
                     eff
                 } else {
+                    self.ventricular.bypass(net.p[supra]);
                     a_raw
                 };
                 net.set_port_area(gp, a);

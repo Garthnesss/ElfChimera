@@ -8,7 +8,7 @@ ElfChimera is a real-time articulatory physical-modeling voice synthesizer built
 crates/
   ├─ chimera/          — Pure Rust acoustic & articulatory engine (no I/O, zero render allocs)
   │   ├─ airway/       — Branched staggered-grid FDTD network (`network.rs`) + chain-matrix oracle (`frequency.rs`)
-  │   │                  + Kirchhoff–Sondhi √ω diffusive visco-thermal boundary layer
+  │   │                  + Kirchhoff–Sondhi-style visco-thermal boundary layer (one-pole √ω approximation)
   │   ├─ sources/      — `glottis.rs` (Stock Cosine + Fant LF '85), `two_mass.rs` (Ishizaka–Flanagan '72 /
   │   │                  Pelorson '94 / Story–Titze '95 self-oscillating vocal folds), `syrinx.rs`, `valves.rs`
   │   ├─ anatomy/      — 2D midsagittal vocal tract (`human.rs`), incisor baffle, Maeda jaw-tongue coupling
@@ -62,9 +62,24 @@ All four physics selectors live on `VoiceSource` (`crates/chimera/src/voice/huma
 
 ### 5. Wave A Extensions: Anatomy Warp, Supraglottic Growl/Belt & Studio Producer Rig
 - **Decoupled Anatomy Warp (`tract_scale`, `pharynx_warp`)**: Scales acoustic tube lengths (`pharynx`, `oral`, `nasal`, `piriform`) independently of glottal fold mass/pitch while clamping each tube floor at `n * dx_stable` to preserve the FDTD Courant condition across `32–192 kHz`. `pharynx_warp` non-uniformly tilts the pharynx-to-oral length ratio for independent $F_2/F_3$ speaker-character morphing.
-- **Ventricular Subharmonic Valve (`growl`) & Oropharyngeal Belt (`belt`)**: `sources/ventricular.rs` models a 1-DOF nonlinear mucosal false-fold valve tuned near $0.5 f_0$ in tandem with the glottal orifice (*Titze 1994; Bailly et al. 2010*), feeding intraventricular pressure back into `TwoMassGlottis` for $f_0/2$ subharmonics and rock/blues growl. `belt` narrows the lower/mid pharynx while flaring mouth aperture (*Titze & Worley 2009*) to push $F_1$ toward $2 f_0$.
-- **3-Port Radiation & Pre-Beat Sing PDC (`throat_mic`, `studio_mic`, `stereo_width`, `sing_pdc`)**: `AirwayNetwork` tracks differentiated acoustic radiation separately across lips, nostrils, and throat/cheek walls (`out_wall` blended via `throat_mic`). In `chimera-plugin`, `sing_pdc` reports `180 ms` PDC latency in `Sing` mode (matching `BEAT_LATENCY`) and aligns each syllable's vowel start (`timing.last.0`) onto the host grid during transport playback; `studio_mic` and 100% mono-compatible mid/side head-baffle `stereo_width` provide mix-ready stereo staging across all modes.
+- **Ventricular Subharmonic Valve (`growl`) & Oropharyngeal Belt (`belt`)**: `sources/ventricular.rs` models a 1-DOF nonlinear mucosal false-fold valve tuned near $0.5 f_0$ in tandem with the glottal orifice (*Titze 1994; Bailly et al. 2010*), feeding intraventricular pressure back onto the glottis. Its natural frequency is set to $f_0/2$ directly, so the subharmonic is tuned by design rather than emerging from the coupling and rock/blues growl. `belt` narrows the lower/mid pharynx while flaring mouth aperture (*Titze & Worley 2009*) to push $F_1$ toward $2 f_0$.
+- **3-Port Radiation & Pre-Beat Sing PDC (`throat_mic`, `studio_mic`, `stereo_width`, `sing_pdc`)**: `AirwayNetwork` tracks differentiated acoustic radiation separately across lips, nostrils, and throat/cheek walls (`out_wall` blended via `throat_mic`). In `chimera-plugin`, `sing_pdc` reports `180 ms` PDC latency in `Sing` mode (matching `BEAT_LATENCY`) and aligns each syllable's vowel start (`timing.last.0`) onto the host grid during transport playback (the host still delays the track by 180 ms, so keys played live during playback arrive late; turn it off for live performance); `studio_mic` and 100% mono-compatible mid/side head-baffle `stereo_width` provide mix-ready stereo staging across all modes.
 
 ## Real-Time & Determinism Contract
 - **Zero audio-thread allocations**: All Two-Mass state, diffusive boundary-layer states, 4-pole filter states, and sublingual tube nodes are preallocated at `HumanAirway::new` / `HumanVoice::new`. Switching physics models in real time flips enum branches and smooths filter states without allocating or rebuilding the airway.
 - **Denormal protection**: All new state variables participate in `flush_tiny()` (`|x| < 1e-30 → 0.0`).
+
+## Accuracy notes
+
+The classic models are approximations in the spirit of the papers they cite, not reference
+implementations:
+
+- **Kirchhoff–Sondhi loss** uses a one-pole high shelf (1.85× resistance above ~1.4 kHz) and a
+  fixed-frequency thermal shunt, not a true √ω boundary layer.
+- **Shadle '85** uses hand-fitted constants (Strouhal factor 1.12, efficiency 1.32, wall-jet 1.85)
+  that haven't been through the hill-climb judges yet.
+- **Two-Mass** pitch comes from a tension servo; at maximum breath (~20+ cmH2O) the highest
+  female and child notes can still turn chaotic. `physics_models.rs` checks 82 Hz–C6 at 7.2 and
+  14 cmH2O (pitch within 30 cents, level within 6 dB of Stock).
+- **Growl** sets the false folds' natural frequency to f0/2 directly.
+

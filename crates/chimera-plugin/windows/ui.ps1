@@ -52,7 +52,7 @@ public static class W {
 $command = $args[0]
 $reaper = Get-Process reaper -ErrorAction SilentlyContinue | Select-Object -First 1
 function Tops { if ($reaper) { [W]::Tops([uint32]$reaper.Id) } else { @() } }
-function Editor { foreach ($h in Tops) { if ([W]::Text($h) -like '*CHIMERA*') { return $h } }; return [IntPtr]::Zero }
+function Editor { foreach ($h in Tops) { if ([W]::Text($h) -like '*ElfChimera*') { return $h } }; return [IntPtr]::Zero }
 function Move($x, $y) { [W]::SetCursorPos($x, $y) | Out-Null; [W]::mouse_event(0x0001, 0, 0, 0, [UIntPtr]::Zero) }
 
 switch ($command) {

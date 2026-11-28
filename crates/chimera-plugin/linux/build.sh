@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Build CHIMERA.clap and CHIMERA.vst3 for Linux (x86_64) into target/bundled: the same .so in both.
+# Build ElfChimera.clap and ElfChimera.vst3 for Linux (x86_64) into target/bundled: the same .so in both.
 # Its editor is the page in a web browser (docs/plugin.md, "Linux").
 #
 #   crates/chimera-plugin/linux/build.sh [--install] [--package]
 #   --install  copy into ~/.clap and ~/.vst3
-#   --package  both, with the licences and a how-to, as a CHIMERA folder in
-#              out/release/CHIMERA-linux.tar.gz (../release.ts adds the manifest)
+#   --package  both, with the licences and a how-to, as a ElfChimera folder in
+#              out/release/ElfChimera-linux.tar.gz (../release.ts adds the manifest)
 set -euo pipefail
 cd "$(dirname "$0")/../../.."
 
@@ -16,44 +16,44 @@ cargo build -p chimera-plugin --profile plugin
 
 out=target/bundled
 rm -rf "$out"
-mkdir -p "$out/CHIMERA.vst3/Contents/x86_64-linux" "$out/CHIMERA.vst3/Contents/Resources"
+mkdir -p "$out/ElfChimera.vst3/Contents/x86_64-linux" "$out/ElfChimera.vst3/Contents/Resources"
 bun tools/third-party-notices.ts > "$out/THIRD-PARTY-LICENSES.txt"
 cp LICENSE "$out/"
-cp target/plugin/libchimera_plugin.so "$out/CHIMERA.clap"
-cp target/plugin/libchimera_plugin.so "$out/CHIMERA.vst3/Contents/x86_64-linux/CHIMERA.so"
-cp LICENSE "$out/THIRD-PARTY-LICENSES.txt" "$out/CHIMERA.vst3/Contents/Resources/"
+cp target/plugin/libchimera_plugin.so "$out/ElfChimera.clap"
+cp target/plugin/libchimera_plugin.so "$out/ElfChimera.vst3/Contents/x86_64-linux/ElfChimera.so"
+cp LICENSE "$out/THIRD-PARTY-LICENSES.txt" "$out/ElfChimera.vst3/Contents/Resources/"
 
 for arg in "$@"; do
   case "$arg" in
     --install)
       mkdir -p "$HOME/.clap" "$HOME/.vst3"
-      rm -rf "$HOME/.vst3/CHIMERA.vst3"
-      cp "$out/CHIMERA.clap" "$HOME/.clap/"
-      cp -R "$out/CHIMERA.vst3" "$HOME/.vst3/"
+      rm -rf "$HOME/.vst3/ElfChimera.vst3"
+      cp "$out/ElfChimera.clap" "$HOME/.clap/"
+      cp -R "$out/ElfChimera.vst3" "$HOME/.vst3/"
       echo "installed into ~/.clap and ~/.vst3"
       ;;
     --package)
       version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
       pkg=$(mktemp -d)
-      mkdir "$pkg/CHIMERA"
-      cp -R "$out/CHIMERA.clap" "$out/CHIMERA.vst3" "$out/LICENSE" "$out/THIRD-PARTY-LICENSES.txt" "$pkg/CHIMERA/"
-      cat > "$pkg/CHIMERA/How to install.txt" <<EOF
-CHIMERA $version, a voice instrument: CLAP and VST3 for Linux (x86_64, glibc 2.35 or later).
+      mkdir "$pkg/ElfChimera"
+      cp -R "$out/ElfChimera.clap" "$out/ElfChimera.vst3" "$out/LICENSE" "$out/THIRD-PARTY-LICENSES.txt" "$pkg/ElfChimera/"
+      cat > "$pkg/ElfChimera/How to install.txt" <<EOF
+ElfChimera $version, a voice instrument: CLAP and VST3 for Linux (x86_64, glibc 2.35 or later).
 
 Copy each plugin into its folder:
 
-  CHIMERA.clap  ~/.clap
-  CHIMERA.vst3  ~/.vst3
+  ElfChimera.clap  ~/.clap
+  ElfChimera.vst3  ~/.vst3
 
-Then rescan plugins in your DAW and put CHIMERA on an instrument track. Its editor opens in your web
+Then rescan plugins in your DAW and put ElfChimera on an instrument track. Its editor opens in your web
 browser.
 
-Or in a terminal, without this download:  curl -fsSL https://chimera.audio/install.sh | sh
+Or in a terminal, without this download:  curl -fsSL https://raw.githubusercontent.com/Garthnesss/ElfChimera/main/public/install.sh | sh
 
-More: https://chimera.audio/plugin/
+More: https://github.com/Garthnesss/ElfChimera/releases
 EOF
       mkdir -p out/release
-      tar -czf out/release/CHIMERA-linux.tar.gz -C "$pkg" CHIMERA
+      tar -czf out/release/ElfChimera-linux.tar.gz -C "$pkg" ElfChimera
       rm -rf "$pkg"
       ;;
   esac

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The macOS part of a release, from build.sh's bundles (signed and notarised by then, on CI), in
-# out/release: CHIMERA-macos.zip, a CHIMERA folder with the three bundles and a how-to, then
+# out/release: ElfChimera-macos.zip, a ElfChimera folder with the three bundles and a how-to, then
 # ../release.ts's SHA256SUMS and manifest.json for it (CI's publish job makes the release's own, with
 # Linux's archive too).
 #
@@ -23,27 +23,27 @@ while [ $# -gt 0 ]; do
 done
 
 out=out/release
-rm -rf "$out" && mkdir -p "$out/CHIMERA"
+rm -rf "$out" && mkdir -p "$out/ElfChimera"
 for b in clap vst3 component; do
-  ditto "target/bundled/CHIMERA.$b" "$out/CHIMERA/CHIMERA.$b"
+  ditto "target/bundled/ElfChimera.$b" "$out/ElfChimera/ElfChimera.$b"
 done
-cat > "$out/CHIMERA/How to install.txt" <<EOF
-CHIMERA $version, a voice instrument: CLAP, VST3 and AU for macOS 11 or later.
+cat > "$out/ElfChimera/How to install.txt" <<EOF
+ElfChimera $version, a voice instrument: CLAP, VST3 and AU for macOS 11 or later.
 
 Copy each plugin into its folder (in Finder: Go > Go to Folder, and paste the path):
 
-  CHIMERA.clap       ~/Library/Audio/Plug-Ins/CLAP
-  CHIMERA.vst3       ~/Library/Audio/Plug-Ins/VST3
-  CHIMERA.component  ~/Library/Audio/Plug-Ins/Components
+  ElfChimera.clap       ~/Library/Audio/Plug-Ins/CLAP
+  ElfChimera.vst3       ~/Library/Audio/Plug-Ins/VST3
+  ElfChimera.component  ~/Library/Audio/Plug-Ins/Components
 
-Then rescan plugins in your DAW and put CHIMERA on an instrument track.
+Then rescan plugins in your DAW and put ElfChimera on an instrument track.
 
-Or in Terminal, without this download:  curl -fsSL https://chimera.audio/install.sh | sh
+Or in Terminal, without this download:  curl -fsSL https://raw.githubusercontent.com/Garthnesss/ElfChimera/main/public/install.sh | sh
 
-More: https://chimera.audio/plugin/
+More: https://github.com/Garthnesss/ElfChimera/releases
 EOF
-ditto -c -k --keepParent "$out/CHIMERA" "$out/CHIMERA-macos.zip"
-rm -rf "$out/CHIMERA"
+ditto -c -k --keepParent "$out/ElfChimera" "$out/ElfChimera-macos.zip"
+rm -rf "$out/ElfChimera"
 
 bun crates/chimera-plugin/release.ts "$out" ${base:+--base "$base"} ${tag:+--tag "$tag"}
 ls -l "$out"
@@ -52,7 +52,7 @@ if [ -n "$tag" ]; then
   # sign.sh does nothing without its secrets (a fork's pull request), and an ad hoc signature passes
   # codesign --verify: a release has to show the Developer ID and Apple's stapled ticket itself
   for b in clap vst3 component; do
-    bundle="target/bundled/CHIMERA.$b"
+    bundle="target/bundled/ElfChimera.$b"
     signature=$(codesign -dvv "$bundle" 2>&1) || true
     grep -q '^Authority=Developer ID Application:' <<< "$signature" ||
       { echo "$bundle isn't signed with a Developer ID: not releasing" >&2; exit 1; }

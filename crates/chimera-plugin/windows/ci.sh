@@ -21,14 +21,14 @@ validator=$(find "$tools/clap-validator" -iname 'clap-validator.exe' | head -1)
 # the same exclusions as macos/validate.sh, for the same reasons
 "$validator" validate --only-failed \
   -x 'state-reproducibility-.*' -x state-invalid-random -x process-varying-sample-rates \
-  "$(cygpath -w "$PWD/target/bundled/CHIMERA.clap")"
+  "$(cygpath -w "$PWD/target/bundled/ElfChimera.clap")"
 echo "::endgroup::"
 
 echo "::group::pluginval (VST3)"
 gh release download -R Tracktion/pluginval -p 'pluginval_Windows.zip' -D "$tools/pluginval"
 (cd "$tools/pluginval" && unzip -q pluginval_Windows.zip)
 "$(find "$tools/pluginval" -iname 'pluginval.exe' | head -1)" --strictness-level 5 --skip-gui-tests \
-  --validate "$(cygpath -w "$PWD/target/bundled/CHIMERA.vst3")"
+  --validate "$(cygpath -w "$PWD/target/bundled/ElfChimera.vst3")"
 echo "::endgroup::"
 
 echo "::group::REAPER"

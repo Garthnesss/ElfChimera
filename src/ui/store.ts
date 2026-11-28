@@ -67,7 +67,7 @@ interface State {
   beat: BeatState;
   /** close-mic sound (proximity bass + compression) in beatbox mode */
   mic: boolean;
-  /** plugin-only studio rig: Sing 140 ms pre-beat PDC, global CloseMic FX, and stereo baffle width */
+  /** plugin-only studio rig: Sing 180 ms pre-beat PDC, global CloseMic FX, and stereo baffle width */
   singPdc: boolean;
   studioMic: boolean;
   stereoWidth: number;

@@ -11,9 +11,9 @@ manifest="file://$PWD/out/release/manifest.json"
 home=$(mktemp -d)
 if [ "$(uname -s)" = Darwin ]; then
   plugins="$home/Library/Audio/Plug-Ins"
-  all=("$plugins/CLAP/CHIMERA.clap" "$plugins/VST3/CHIMERA.vst3" "$plugins/Components/CHIMERA.component")
+  all=("$plugins/CLAP/ElfChimera.clap" "$plugins/VST3/ElfChimera.vst3" "$plugins/Components/ElfChimera.component")
 else
-  all=("$home/.clap/CHIMERA.clap" "$home/.vst3/CHIMERA.vst3")
+  all=("$home/.clap/ElfChimera.clap" "$home/.vst3/ElfChimera.vst3")
 fi
 failures=0
 check() { # name, then a command that should succeed

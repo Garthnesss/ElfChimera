@@ -35,7 +35,7 @@ shot() { # name
 bounds() {
   osascript -e 'tell application "System Events" to tell process "REAPER"
     repeat with w in windows
-      if name of w contains "CHIMERA" then
+      if name of w contains "ElfChimera" then
         set {x, y} to position of w
         set {cx, cy} to size of w
         return (x as text) & " " & (y as text) & " " & (cx as text) & " " & (cy as text)
@@ -115,11 +115,11 @@ runs() {
   # their Objective-C classes share names, which a host's lookup of the AU's view trips over.
   local plugins="$HOME/Library/Audio/Plug-Ins"
   mkdir -p "$work/hidden"
-  mv "$plugins/CLAP/CHIMERA.clap" "$plugins/VST3/CHIMERA.vst3" "$work/hidden/"
+  mv "$plugins/CLAP/ElfChimera.clap" "$plugins/VST3/ElfChimera.vst3" "$work/hidden/"
   run_reaper AU
   run_reaper AU "$out/saved-AU.rpp"
-  mv "$work/hidden/CHIMERA.clap" "$plugins/CLAP/"
-  mv "$work/hidden/CHIMERA.vst3" "$plugins/VST3/"
+  mv "$work/hidden/ElfChimera.clap" "$plugins/CLAP/"
+  mv "$work/hidden/ElfChimera.vst3" "$plugins/VST3/"
   run_reaper CLAP,VST3
   run_reaper CLAP,VST3 "$out/saved-CLAP.rpp"
 }

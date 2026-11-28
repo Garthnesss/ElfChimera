@@ -21,8 +21,8 @@ All four selectors default to `0` (`Stock` / `Off`) for bit-exact upstream parit
 ## Wave A Morph, Growl/Belt & Studio Producer Rig
 
 - **Decoupled Anatomy Warp (`tract_scale`, `pharynx_warp`)**: Scale vocal-tract length (`65% Elf` … `155% Giant`) and pharynx-to-oral ratio (`65% Bright` … `145% Deep`) independently of vocal-fold pitch/mass (`Morph` encoder page & DAW automation).
-- **Supraglottic Growl (`growl`) & Belt (`belt`)**: Self-oscillating Titze/Bailly ventricular false-fold subharmonic valve (`f0 / 2` *kargyraa* & rock growl) and Titze–Worley megaphonic belt constrictor (`Tone` / `Morph` / `Tongue` pages).
-- **3-Port Sub Mic & Studio Rig (`throat_mic`, `sing_pdc`, `studio_mic`, `stereo_width`)**: Differentiated throat/cheek wall contact-mic blend (`Sub mic`), optional `180 ms` Sing pre-beat vowel-on-grid PDC (`On-beat`), global proximity/compressor `Mic FX`, and 100% mono-compatible mid/side head-baffle `Stereo` width (`Studio` page in the DAW plugin).
+- **Supraglottic Growl (`growl`) & Belt (`belt`)**: Titze/Bailly-style ventricular false-fold valve tuned to `f0 / 2` ( *kargyraa* & rock growl) and Titze–Worley megaphonic belt constrictor (`Tone` / `Morph` / `Tongue` pages).
+- **3-Port Sub Mic & Studio Rig (`throat_mic`, `sing_pdc`, `studio_mic`, `stereo_width`)**: Differentiated throat/cheek wall contact-mic blend (`Sub mic`), optional `180 ms` Sing pre-beat vowel-on-grid PDC (`On-beat`; adds 180 ms to keys played live during playback), global proximity/compressor `Mic FX`, and 100% mono-compatible mid/side head-baffle `Stereo` width (`Studio` page in the DAW plugin).
 
 ## Vision & scope
 

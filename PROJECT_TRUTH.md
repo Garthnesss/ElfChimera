@@ -1,6 +1,6 @@
 # ElfChimera — Project Truth
 
-**Status:** Initialized 2026-11-26 by Garth (`Garthnesss/ElfChimera` at `/Users/gerth/Projects/ElfChimera`), forked from `jamesondh/chimera-vocal-synth` (`1beb677`, MIT license).
+**Status:** Initialized 2026-11-26 by Garth (`Garthnesss/ElfChimera` ), forked from `jamesondh/chimera-vocal-synth` (`1beb677`, MIT license).
 
 ## Scope is Alive (Garth, Nov 26, 2026)
 ElfChimera is Garth's experimental physical-modeling vocal & creature synthesizer for Ableton Live (macOS AU / VST3 / CLAP) and the web. New ideas will continue landing iteratively; when Garth makes a new call, update the four core documents (`PROJECT_TRUTH.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `STATUS.md`) with a dated note.
@@ -20,7 +20,7 @@ All three physics upgrades are exposed as live parameters in the plugin (automat
    - `glottisModel`:
      - **`Stock` (0)**: Upstream CHIMERA raised-cosine parametric glottal area pulse.
      - **`Fant LF '85` (1)**: *Fant, Liljencrants & Lin (1985, 1995)* — integrated Rosenberg-C / exponential return-phase glottal area waveform ($e^{-\epsilon u}$ return tail) with pitch- and effort-coordinated open quotient $O_q(f_0)$ and return-phase corner $F_a = \frac{1}{2\pi T_a}$, decoupling high-band spectral tilt from $H_1 - H_2$.
-     - **`Two-Mass '72/'95` (2)**: *Ishizaka & Flanagan (1972) + Pelorson et al. (1994) + Story & Titze (1995)* — self-oscillating **two-mass mucosal-wave vocal folds** ($m_1, m_2$ coupled by shear spring $k_c$, nonlinear collision $3k_i$, smooth mobile Bernoulli flow separation on rounded fold edges, and a pre-calibrated tension-servo $Q(f_0)$ keeping MIDI pitch dead-on in tune while modal/falsetto transitions, vocal fry, and tract back-pressure coupling emerge physically).
+     - **`Two-Mass '72/'95` (2)**: *Ishizaka & Flanagan (1972) + Pelorson et al. (1994) + Story & Titze (1995)* — self-oscillating **two-mass mucosal-wave vocal folds** ($m_1, m_2$ coupled by shear spring $k_c$, nonlinear collision $3k_i$, smooth mobile Bernoulli flow separation on rounded fold edges, and a cycle-period tension servo on $Q(f_0)$ that holds MIDI pitch within ~10 cents from 82 Hz to C6 at normal breath; at maximum breath the highest notes can still break).
    - `resonanceTuning`:
      - **`Off` (0)**: Upstream skull-fixed tongue body and pitch-independent vowel targets.
      - **`Sundberg '75` (1)**: *Mermelstein (1973) / Maeda (1990)* jaw-coupled tongue carriage + *Sundberg (1975)* soprano/belt formant tuning (jaw and larynx automatically open/adjust on high notes so $F_1$ tracks above $f_0$, eliminating hollow high notes).

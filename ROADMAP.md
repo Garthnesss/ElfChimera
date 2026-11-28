@@ -3,7 +3,7 @@
 Current product & acoustic direction lives in `PROJECT_TRUTH.md` and `ARCHITECTURE.md`.
 
 ## Milestone 0 — Repo Bootstrap & Upstream Import (DONE 2026-11-26)
-- [x] Clone `Garthnesss/ElfChimera` into `/Users/gerth/Projects/ElfChimera`, attach `upstream` (`jamesondh/chimera-vocal-synth`), and merge upstream history (`1beb677`).
+- [x] Clone `Garthnesss/ElfChimera` locally, attach `upstream` (`jamesondh/chimera-vocal-synth`), and merge upstream history (`1beb677`).
 - [x] Establish the four core project documents (`PROJECT_TRUTH.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `STATUS.md`) plus `AGENTS.md`.
 
 ## Milestone 1 — Selectable 1970s–1990s Physics Suite & Ableton Plugin (`ElfChimera`) (DONE 2026-11-27)
@@ -30,7 +30,7 @@ Current product & acoustic direction lives in `PROJECT_TRUTH.md` and `ARCHITECTU
   - Continuous acoustic vocal-tract length scaling (`0.65× Elf/Pixie` ↔ `1.55× Giant`) decoupled from vocal-fold pitch/mass, Courant-clamped per tube (`pharynx`, `oral`, `nasal`, `piriform`) for unconditional FDTD stability across `32–192 kHz`.
   - Non-uniform `pharynx_warp` (`0.65..1.45`) shifting pharynx-to-oral length ratio for independent $F_2/F_3$ speaker-character morphing.
 - [x] **Nonlinear Supraglottic Growl / Subharmonics (`growl`) & Oropharyngeal Belting (`belt`)**:
-  - Audio-rate `VentricularValve` aerodynamic oscillator (`sources/ventricular.rs`, *Titze 1988, 1994 / Bailly et al. 2010*) tuned near $f_0/2$ above the glottis, producing authentic rock/blues rasp and Tuvan *kargyraa* period-doubled subharmonics, pressure-coupled with `TwoMassGlottis`.
+  - Audio-rate `VentricularValve` aerodynamic oscillator (`sources/ventricular.rs`, *Titze 1988, 1994 / Bailly et al. 2010*) tuned to $f_0/2$ above the glottis (by design, not emergent), producing rock/blues rasp and Tuvan *kargyraa* period-doubled subharmonics, pressure-coupled with `TwoMassGlottis`.
   - Active `belt` constrictor (*Titze & Worley 2009*) narrowing the lower pharynx while flaring spread-lip mouth horn geometry and raising larynx height so $F_1$ tracks $2f_0$ on high chest/belt notes.
 - [x] **Sing Pre-Beat Vowel-on-Grid PDC (`sing_pdc`) & 3-Port Studio Mic Rig (`throat_mic`, `studio_mic`, `stereo_width`)**:
   - Optional `180 ms` DAW Plugin Delay Compensation in `Sing` mode (`sing_pdc`, matching `BEAT_LATENCY`) that measures each syllable's exact consonant-cluster duration (`timing.last.0`), squeezes long clusters proportionally when needed, and schedules onsets *before* the beat while transport runs, locking every vowel nucleus to Ableton's grid while keeping live stopped-transport playing zero-latency.

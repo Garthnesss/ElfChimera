@@ -1,19 +1,19 @@
 #!/bin/sh
-# Install CHIMERA, a voice instrument, as plugins for this user: CLAP, VST3 and AU on macOS, CLAP and
+# Install ElfChimera, a voice instrument, as plugins for this user: CLAP, VST3 and AU on macOS, CLAP and
 # VST3 on Linux (x86_64).
 #
-#   curl -fsSL https://chimera.audio/install.sh | sh
-#   curl -fsSL https://chimera.audio/install.sh | sh -s -- --formats clap,vst3
-#   curl -fsSL https://chimera.audio/install.sh | sh -s -- --version 0.1.0
-#   curl -fsSL https://chimera.audio/install.sh | sh -s -- --uninstall
+#   curl -fsSL https://raw.githubusercontent.com/Garthnesss/ElfChimera/main/public/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/Garthnesss/ElfChimera/main/public/install.sh | sh -s -- --formats clap,vst3
+#   curl -fsSL https://raw.githubusercontent.com/Garthnesss/ElfChimera/main/public/install.sh | sh -s -- --version 0.1.0
+#   curl -fsSL https://raw.githubusercontent.com/Garthnesss/ElfChimera/main/public/install.sh | sh -s -- --uninstall
 #
 # It reads the release's manifest.json, downloads the archive it names for this system, checks its
 # SHA-256, and copies the plugins into ~/Library/Audio/Plug-Ins on macOS, ~/.clap and ~/.vst3 on Linux
 # (no sudo). Source:
-# https://github.com/jamesondh/chimera-vocal-synth (public/install.sh)
+# https://github.com/Garthnesss/ElfChimera (public/install.sh)
 set -eu
 
-repo=jamesondh/chimera-vocal-synth
+repo=Garthnesss/ElfChimera
 manifest=${CHIMERA_MANIFEST:-https://github.com/$repo/releases/latest/download/manifest.json}
 formats=""
 action=install
@@ -22,7 +22,7 @@ say() { printf '%s\n' "$*"; }
 die() { printf 'chimera: %s\n' "$*" >&2; exit 1; }
 usage() {
   cat << 'EOF'
-Install CHIMERA's plugins: CLAP, VST3 and AU into ~/Library/Audio/Plug-Ins on macOS, CLAP and VST3
+Install ElfChimera's plugins: CLAP, VST3 and AU into ~/Library/Audio/Plug-Ins on macOS, CLAP and VST3
 into ~/.clap and ~/.vst3 on Linux.
 
   --formats LIST   only these, of clap, vst3 and (macOS) au (default: all)
@@ -46,7 +46,7 @@ done
 case $(uname -s) in
   Darwin) system=macos ;;
   Linux) system=linux ;;
-  *) die "this installer is for macOS and Linux. A Windows build isn't released yet: https://chimera.audio/plugin/" ;;
+  *) die "this installer is for macOS and Linux. A Windows build isn't released yet: https://github.com/Garthnesss/ElfChimera/releases" ;;
 esac
 if [ $system = linux ]; then
   [ "$(uname -m)" = x86_64 ] || die "the Linux build is x86_64 only, and this is $(uname -m)"
@@ -56,11 +56,11 @@ fi
 plugins="$HOME/Library/Audio/Plug-Ins"
 dest() {
   case $system:$1 in
-    macos:clap) say "$plugins/CLAP/CHIMERA.clap" ;;
-    macos:vst3) say "$plugins/VST3/CHIMERA.vst3" ;;
-    macos:au) say "$plugins/Components/CHIMERA.component" ;;
-    linux:clap) say "$HOME/.clap/CHIMERA.clap" ;;
-    linux:vst3) say "$HOME/.vst3/CHIMERA.vst3" ;;
+    macos:clap) say "$plugins/CLAP/ElfChimera.clap" ;;
+    macos:vst3) say "$plugins/VST3/ElfChimera.vst3" ;;
+    macos:au) say "$plugins/Components/ElfChimera.component" ;;
+    linux:clap) say "$HOME/.clap/ElfChimera.clap" ;;
+    linux:vst3) say "$HOME/.vst3/ElfChimera.vst3" ;;
     linux:au) die "AU is a macOS format: on Linux, clap or vst3" ;;
     *) die "unknown format $1 (clap, vst3, au)" ;;
   esac
@@ -82,7 +82,7 @@ if [ "$action" = uninstall ]; then
     if [ -e "$d" ]; then rm -rf "$d" && say "removed $d"; fi
   done
   refresh_au
-  say "CHIMERA is uninstalled. Rescan plugins in your DAW."
+  say "ElfChimera is uninstalled. Rescan plugins in your DAW."
   exit 0
 fi
 
@@ -113,7 +113,7 @@ print("" if v is None else v)' "$tmp/manifest.json" "$1"
 elif command -v jq > /dev/null; then
   read_field() { jq -r --arg p "$1" 'getpath($p / ".") // ""' "$tmp/manifest.json"; }
 else
-  die "reading the release's manifest needs python3 or jq. Or download CHIMERA-linux.tar.gz from https://chimera.audio/plugin/"
+  die "reading the release's manifest needs python3 or jq. Or download ElfChimera-linux.tar.gz from https://github.com/Garthnesss/ElfChimera/releases"
 fi
 field() {
   v=$(read_field "$1" 2> /dev/null) || true
@@ -121,11 +121,11 @@ field() {
   say "$v"
 }
 version=$(field version)
-[ -n "$(read_field "platforms.$system.url" 2> /dev/null)" ] || die "release $version has no $system build: https://chimera.audio/plugin/"
+[ -n "$(read_field "platforms.$system.url" 2> /dev/null)" ] || die "release $version has no $system build: https://github.com/Garthnesss/ElfChimera/releases"
 url=$(field "platforms.$system.url")
 sha=$(field "platforms.$system.sha256")
 
-say "Downloading CHIMERA $version..."
+say "Downloading ElfChimera $version..."
 curl -fL --progress-bar "$url" -o "$tmp/download" || die "couldn't download $url"
 if [ $system = macos ]; then
   got=$(shasum -a 256 "$tmp/download" | cut -d' ' -f1)
@@ -140,7 +140,7 @@ else
   tar -xzf "$tmp/download" -C "$tmp/unpacked"
 fi
 
-bundle() { say "$tmp/unpacked/CHIMERA/$(basename "$(dest "$1")")"; }
+bundle() { say "$tmp/unpacked/ElfChimera/$(basename "$(dest "$1")")"; }
 # every bundle checked before any is copied, so a bad download installs nothing (on Linux a CLAP is
 # one file, not a folder)
 for f in $chosen; do
@@ -165,7 +165,7 @@ for f in $chosen; do
   rm -rf "$(staged "$f")"
   copy "$(bundle "$f")" "$(staged "$f")" || die "couldn't copy $(basename "$(dest "$f")") into $(dirname "$(dest "$f")"): nothing was changed"
 done
-say "CHIMERA $version is installed:"
+say "ElfChimera $version is installed:"
 for f in $chosen; do
   d=$(dest "$f")
   rm -rf "$d"
@@ -173,4 +173,4 @@ for f in $chosen; do
   say "  $d"
 done
 refresh_au
-say "Rescan plugins in your DAW, and put CHIMERA on an instrument track."
+say "Rescan plugins in your DAW, and put ElfChimera on an instrument track."
