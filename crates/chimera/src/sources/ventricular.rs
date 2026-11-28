@@ -48,6 +48,15 @@ impl VentricularValve {
         self.p_intra = 0.0;
     }
 
+    /// Growl is off: rest the false folds and follow the pharynx, so turning growl back on starts
+    /// from the current pressure instead of a stale one (a click).
+    #[inline]
+    pub fn bypass(&mut self, p_supra: f64) {
+        self.y = 0.0;
+        self.v = 0.0;
+        self.p_intra = p_supra;
+    }
+
     /// Advance one oversampled step given raw glottal area `a_g` (cm²), subglottal pressure `p_sub`,
     /// downstream pharyngeal pressure `p_supra` (dyn/cm²), glottal volume velocity `u_g` (cm³/s),
     /// and instantaneous `f0` (Hz). Returns effective tandem port area (cm²).

@@ -1,7 +1,7 @@
 # ElfChimera — Status
 
 ## 2026-11-26 — Milestone 0 Complete (Repo Bootstrap & Canonical Docs)
-- Cloned `Garthnesss/ElfChimera` to `/Users/gerth/Projects/ElfChimera`, added `upstream` (`https://github.com/jamesondh/chimera-vocal-synth.git`), and merged upstream `main` (`1beb677`, merge commit `1d1648e`).
+- Cloned `Garthnesss/ElfChimera` locally, added `upstream` (`https://github.com/jamesondh/chimera-vocal-synth.git`), and merged upstream `main` (`1beb677`, merge commit `1d1648e`).
 - Authored the four canonical project documents (`PROJECT_TRUTH.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `STATUS.md`) plus updated `AGENTS.md` defining ElfChimera's selectable 1970s–1990s physical-modeling architecture and side-by-side Ableton plugin layout.
 
 ## 2026-11-27 — Milestone 1 Complete (Selectable Classic Physics & Ableton Live Plugin)
@@ -15,7 +15,7 @@
 
 ## 2026-11-27 — Milestone 2 (Wave A) Complete: Anatomy Warp, False-Fold Growl/Belt & Studio Rig
 - **Decoupled Anatomy Warp (`tract_scale`, `pharynx_warp`)**: Continuous Elf (`65%`) ↔ Giant (`155%`) vocal-tract length scaling and non-uniform pharynx-to-oral warp (`65%..145%`) decoupled from vocal-fold pitch, Courant-clamped per tube (`pharynx`, `oral`, `nasal`, `piriform`).
-- **Supraglottic Growl (`growl`) & Oropharyngeal Belting (`belt`)**: Added `sources/ventricular.rs` (`VentricularValve`, Titze 1988 mucosal surface-wave + Bailly 2010 tandem-orifice false-fold oscillator locking onto $f_0/2$ subharmonics) and Titze–Worley megaphonic belt constrictor raising $F_1$ + spread-lip horn flare.
+- **Supraglottic Growl (`growl`) & Oropharyngeal Belting (`belt`)**: Added `sources/ventricular.rs` (`VentricularValve`, Titze 1988 mucosal surface-wave + Bailly 2010 tandem-orifice false-fold oscillator tuned to $f_0/2$) and Titze–Worley megaphonic belt constrictor raising $F_1$ + spread-lip horn flare.
 - **Sing Pre-Beat PDC & 3-Port Studio Rig (`throat_mic`, `sing_pdc`, `studio_mic`, `stereo_width`)**: Added differentiated `out_wall` / `out_lips` / `out_nose` taps in `AirwayNetwork`, `180 ms` vowel-aligned `Sing` lookahead PDC during host playback, global `CloseMic` across all modes, and 100% mono-compatible mid/side `StereoBaffle`.
 - Exposed all 8 new parameters across `chimera-wasm`, `chimera-plugin` (`ChimeraParams`), and `Morph` / `Studio` / `Tone` / `Tongue` encoder pages, verified across Rust, WASM, Bun, E2E, `auval`, and `1120x800` layout lint, and installed into `~/Library/Audio/Plug-Ins`.
 

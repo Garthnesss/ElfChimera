@@ -26,7 +26,7 @@ pub enum LossModel {
     /// Upstream frequency-frozen viscous drag (700 Hz) with no thermal conduction loss.
     #[default]
     Stock = 0,
-    /// Kirchhoff (1868) / Fant (1960) / Sondhi & Schroeter (1987): diffusive √ω high-frequency
+    /// Kirchhoff (1868) / Fant (1960) / Sondhi & Schroeter (1987): diffusive (approximately √ω) high-frequency
     /// viscous shelf plus AC-coupled wall thermal heat-conduction shunt conductance.
     Kirchhoff87 = 1,
 }
@@ -376,7 +376,7 @@ pub struct AirwayNetwork {
     pub viscous_scale: f64,
     /// reference angular frequency for frequency-independent viscous loss
     pub viscous_omega: f64,
-    /// boundary-layer loss model (Stock frozen 700 Hz vs Kirchhoff–Sondhi √ω visco-thermal)
+    /// boundary-layer loss model (Stock frozen 700 Hz vs a Kirchhoff–Sondhi-style visco-thermal approximation)
     pub loss_model: LossModel,
     p_therm_lp: Vec<f64>,
     visc_lp_coef: f64,
@@ -1138,7 +1138,7 @@ impl AirwayNetwork {
                 let (mut c, mut bq) = (p[a] - p[b] + psrc[j] + m0 * inv_t, l * inv_t + r);
                 if kirchhoff {
                     // Kirchhoff (1868) / Sondhi & Schroeter (1987): passive Foster high-frequency
-                    // viscous shelf matching √ω boundary-layer growth above 1.4 kHz while keeping DC R.
+                    // one-pole viscous shelf (a coarse stand-in for √ω boundary-layer growth) above 1.4 kHz while keeping DC R.
                     let r_hf = 1.85 * r;
                     c += r_hf * u_visc_lp[j];
                     bq += r_hf;

@@ -529,3 +529,28 @@ fn wave_a_anatomy_warp_growl_belt_and_throat_mic_behave_physically_and_zero_allo
     let after = ALLOC_COUNT.with(|c| c.get());
     assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
 }
+
+#[test]
+fn growl_turned_back_on_starts_from_the_current_pharynx_pressure() {
+    // Regression: with growl off the false folds kept their last pressure, so turning growl back
+    // on fed a stale value to the glottis for a sample.
+    let mut v = HumanVoice::with_defaults(48000.0);
+    let patch = |growl: f64| SourcePatch { f0: Some(98.0), pressure: Some(12.0), glottis_model: Some(2), growl: Some(growl), ..Default::default() };
+    v.set_source(&patch(0.8));
+    v.set_gate(1.0);
+    let mut buf = vec![0.0f32; 128];
+    for _ in 0..150 {
+        v.render(&mut buf);
+    }
+    v.set_source(&patch(0.0));
+    for _ in 0..150 {
+        v.render(&mut buf);
+    }
+    // the pharynx has moved on since growl went off; the bypassed valve must have followed it
+    let stale = v.ventricular.p_intra;
+    v.render(&mut buf);
+    assert_ne!(v.ventricular.p_intra, stale, "the bypassed false folds stopped following the pharynx");
+    v.set_source(&patch(0.8));
+    v.render(&mut buf);
+    assert!(buf.iter().all(|x| x.is_finite() && x.abs() < 4.0));
+}

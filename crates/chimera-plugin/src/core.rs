@@ -753,7 +753,7 @@ impl Core {
         self.speech_cursor
     }
 
-    /// The latency to report to the host: Beatbox (180 ms) and optional Sing pre-beat PDC (140 ms).
+    /// The latency to report to the host: Beatbox (180 ms) and optional Sing pre-beat PDC (180 ms).
     pub fn latency_samples(&self) -> u32 {
         match self.mode {
             Mode::Beatbox => (BEAT_LATENCY * self.engine.sample_rate).round() as u32,

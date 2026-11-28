@@ -540,6 +540,11 @@ impl HumanAirway {
                     let teeth_i = n_ph_i + js_min((n_or - 2) as f64, js_max(0.0, js_round((f.teeth_s - self.ph_len) / dx_or))) as isize;
                     let tb = to_branch(teeth_i);
                     if tb >= 0 {
+                        // the band follows the jet as it reaches the teeth: within its core the jet's
+                        // own speed and diameter; past it a wider eddy, slowed as v·D/δ. So /s/ reaches
+                        // higher than /ʃ/, and a stop's narrow first opening is no brighter than the
+                        // channel it opens into. The Re² law sets the source's power, so a wider band
+                        // spreads it thinner.
                         let a_jet = js_max(self.net.branch_area[src as usize], 1e-6);
                         let v_jet = self.net.u[src as usize].abs() / a_jet;
                         let d_jet = 2.0 * sqrt(a_jet / PI);

@@ -113,7 +113,7 @@ pub struct ChimeraParams {
     /// throat/cheek wall contact-mic sub-fundamental blend
     #[id = "throat_mic"]
     pub throat_mic: FloatParam,
-    /// pre-beat consonant lookahead (140 ms PDC) in Sing mode
+    /// pre-beat consonant lookahead (180 ms PDC) in Sing mode
     #[id = "sing_pdc"]
     pub sing_pdc: FloatParam,
     /// global close-mic proximity EQ + compressor across all modes
