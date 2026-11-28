@@ -105,6 +105,8 @@ function SongControls() {
   const singPdc = useStore((s) => s.singPdc);
   const studioMic = useStore((s) => s.studioMic);
   const stereoWidth = useStore((s) => s.stereoWidth);
+  const ensemble = useStore((s) => s.ensemble);
+  const ensembleSpread = useStore((s) => s.ensembleSpread);
   const setStudio = useStore((s) => s.setStudio);
   const vibrato = useSing((s) => s.vibrato);
   const setVibrato = useSing((s) => s.setVibrato);
@@ -113,6 +115,11 @@ function SongControls() {
   const key = useSing((s) => s.key);
   const setKey = useSing((s) => s.setKey);
   const pct = (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" });
+  const signedSt = (v: number) => ({ value: `${Math.round(v) > 0 ? "+" : ""}${Math.round(v)}`, unit: "st" });
+  const ensFmt = (v: number) => {
+    const k = Math.round(v);
+    return k === 2 ? { value: "SATB", unit: "4v" } : k === 1 ? { value: "DBL", unit: "2v" } : { value: "SOLO", unit: "1v" };
+  };
   return (
     <EncoderPages
       label="Song voice"
@@ -139,6 +146,19 @@ function SongControls() {
                 ],
               },
             ]),
+        ...(inPlugin
+          ? [
+              {
+                name: "Choir",
+                encoders: [
+                  { label: "Voices", value: ensemble, min: 0, max: 2, step: 1, onChange: (v: number) => setStudio({ ensemble: Math.round(v) }), format: ensFmt },
+                  { label: "Spread", value: ensembleSpread, min: 0, max: 1, onChange: (v: number) => setStudio({ ensembleSpread: v }), format: pct },
+                  { label: "Talkbox", value: source.talkbox, min: 0, max: 1, onChange: (v: number) => setSource({ talkbox: v }), format: pct },
+                  { label: "Harmony", value: source.syrinxInterval, min: -12, max: 12, step: 1, onChange: (v: number) => setSource({ syrinxInterval: Math.round(v) }), format: signedSt },
+                ],
+              },
+            ]
+          : []),
         {
           name: "Tone",
           encoders: [
@@ -150,10 +170,19 @@ function SongControls() {
         },
         {
           name: "Morph",
-          encoders: [
-            { label: "Tract", value: source.tractScale, min: 0.65, max: 1.55, onChange: (v) => setSource({ tractScale: v }), format: pct },
-            { label: "Pharynx", value: source.pharynxWarp, min: 0.65, max: 1.45, onChange: (v) => setSource({ pharynxWarp: v }), format: pct },
-          ],
+          encoders: inPlugin
+            ? [
+                { label: "Tract", value: source.tractScale, min: 0.65, max: 1.55, onChange: (v) => setSource({ tractScale: v }), format: pct },
+                { label: "Pharynx", value: source.pharynxWarp, min: 0.65, max: 1.45, onChange: (v) => setSource({ pharynxWarp: v }), format: pct },
+                { label: "Pressed", value: source.tension, min: 0, max: 1, onChange: (v) => setSource({ tension: v }), format: pct },
+                { label: "Glide", value: source.glide, min: 0.005, max: 0.6, log: true, onChange: (v) => setSource({ glide: v }), format: (v) => ({ value: (v * 1000).toFixed(0), unit: "ms" }) },
+              ]
+            : [
+                { label: "Tract", value: source.tractScale, min: 0.65, max: 1.55, onChange: (v) => setSource({ tractScale: v }), format: pct },
+                { label: "Pharynx", value: source.pharynxWarp, min: 0.65, max: 1.45, onChange: (v) => setSource({ pharynxWarp: v }), format: pct },
+                { label: "Talkbox", value: source.talkbox, min: 0, max: 1, onChange: (v) => setSource({ talkbox: v }), format: pct },
+                { label: "Harmony", value: source.syrinxInterval, min: -12, max: 12, step: 1, onChange: (v) => setSource({ syrinxInterval: Math.round(v) }), format: signedSt },
+              ],
         },
         ...(inPlugin
           ? [

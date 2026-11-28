@@ -67,11 +67,13 @@ interface State {
   beat: BeatState;
   /** close-mic sound (proximity bass + compression) in beatbox mode */
   mic: boolean;
-  /** plugin-only studio rig: Sing 140 ms pre-beat PDC, global CloseMic FX, and stereo baffle width */
+  /** plugin-only studio & ensemble rig */
   singPdc: boolean;
   studioMic: boolean;
   stereoWidth: number;
-  setStudio: (v: { singPdc?: boolean; studioMic?: boolean; stereoWidth?: number }) => void;
+  ensemble: number;
+  ensembleSpread: number;
+  setStudio: (v: { singPdc?: boolean; studioMic?: boolean; stereoWidth?: number; ensemble?: number; ensembleSpread?: number }) => void;
   /** hum note for new hum steps: follows the last key played */
   bassNote: number;
   setBeatSteps: (steps: (BeatStep | null)[], preset?: string | null) => void;
@@ -231,6 +233,7 @@ export const useStore = create<State>((set, get) => ({
   keyCall: null,
   setKeyCall: (id) => {
     set({ keyCall: id, heldNotes: [] });
+    if (inPlugin) engine.pluginKeyCall(id);
     updateGate(get());
   },
   beat: { steps: parseBeat(FIRST_BEAT.text), bpm: FIRST_BEAT.bpm, swing: FIRST_BEAT.swing, playing: false, preset: FIRST_BEAT.name, follow: true, following: false, hostBpm: 0 },
@@ -238,16 +241,22 @@ export const useStore = create<State>((set, get) => ({
   singPdc: false,
   studioMic: false,
   stereoWidth: 0,
+  ensemble: 0,
+  ensembleSpread: 0.45,
   setStudio: (v) => {
     set((s) => ({
       singPdc: v.singPdc ?? s.singPdc,
       studioMic: v.studioMic ?? s.studioMic,
       stereoWidth: v.stereoWidth ?? s.stereoWidth,
+      ensemble: v.ensemble ?? s.ensemble,
+      ensembleSpread: v.ensembleSpread ?? s.ensembleSpread,
     }));
     if (inPlugin) {
       if (v.singPdc !== undefined) setParam("sing_pdc", v.singPdc ? 1 : 0);
       if (v.studioMic !== undefined) setParam("studio_mic", v.studioMic ? 1 : 0);
       if (v.stereoWidth !== undefined) setParam("stereo_width", v.stereoWidth);
+      if (v.ensemble !== undefined) setParam("ensemble", Math.round(v.ensemble));
+      if (v.ensembleSpread !== undefined) setParam("ensemble_spread", v.ensembleSpread);
     }
   },
   bassNote: BASS_NOTE,

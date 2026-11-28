@@ -123,6 +123,13 @@ impl TwoMassGlottis {
         self.voice_sm = 0.0;
     }
 
+    /// Reseed biological perturbation and drift for multi-throat ensembles.
+    pub fn reseed(&mut self, seed: u32) {
+        self.rng = Rng::new(seed ^ 1972);
+        self.drift = Drift::new(self.fs / 32.0, 0.3, seed.wrapping_mul(0x85eb_ca6b) ^ 1995);
+        self.vib_phase = (((seed >> 8) & 0xff) as f64) / 256.0;
+    }
+
     /// Advance one internal sample given subglottal (`p_sub`) and supraglottal (`p_supra`)
     /// pressures (dyn/cm²). Returns effective glottal port area (cm²).
     #[inline]

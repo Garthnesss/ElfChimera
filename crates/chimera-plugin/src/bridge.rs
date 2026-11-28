@@ -18,7 +18,7 @@ use nih_plug::params::internals::ParamPtr;
 use nih_plug::prelude::{GuiContext, Params};
 use serde::Deserialize;
 
-use crate::core::{MIN_SAMPLE_RATE, Mode, Shared, UiNote};
+use crate::core::{MIN_SAMPLE_RATE, Mode, PreparedCreature, Shared, UiNote};
 use crate::speech::{plan_lines, plan_pad};
 use crate::{ChimeraParams, g2p};
 
@@ -163,6 +163,11 @@ enum Command {
     BeatHit { id: String, note: Option<f64>, accent: Option<f64> },
     Mic { on: bool },
     FollowHost { on: bool },
+    Creature { id: String, params: Option<HashMap<String, f64>> },
+    Cparams { values: HashMap<String, f64> },
+    Call { id: String, pitch: Option<f64>, amp: Option<f64> },
+    StopCall,
+    KeyCall { id: Option<String> },
 }
 
 /// A response to a request.
@@ -200,6 +205,7 @@ impl Bridge {
             "/params" => Reply::json(&self.param_values()),
             "/syllables" => Reply::json(&*self.shared.syllables.lock().unwrap_or_else(|e| e.into_inner())),
             "/speech" => Reply::json(&self.speech_lines()),
+            "/ctele" => self.ctele(),
             _ if path.starts_with("/speech/") => self.spoken(&path["/speech/".len()..]),
             _ => Self::asset(path),
         }
@@ -209,6 +215,16 @@ impl Bridge {
     fn speech_lines(&self) -> serde_json::Value {
         let doc = self.shared.speech.lock().unwrap_or_else(|e| e.into_inner());
         serde_json::json!({ "generation": doc.lines_generation, "lines": doc.lines.iter().map(|l| &l.text).collect::<Vec<_>>() })
+    }
+
+    fn ctele(&self) -> Reply {
+        let mut ct = self.shared.ctelemetry.lock().unwrap_or_else(|e| e.into_inner());
+        if ct.1 {
+            ct.1 = false;
+            Reply::json(&ct.0)
+        } else {
+            Reply::json(&Option::<()>::None)
+        }
     }
 
     /// One plan (a line's number, or `pad`), and its generation, to compare with what's sounding.
@@ -381,6 +397,7 @@ impl Bridge {
                 let fs = shared.sample_rate();
                 if fs >= MIN_SAMPLE_RATE {
                     shared.send_voice(Engine::prepare_voice(fs, body), body);
+                    shared.send_doubler_voice(Engine::prepare_voice(fs, body), body);
                 }
                 // what a line says depends on the airway saying it
                 let speech = settings().speech.clone();
@@ -388,6 +405,7 @@ impl Bridge {
             }
             Command::Mode { mode } => {
                 let mut s = settings();
+                let was_bestiary = s.mode == Mode::Bestiary;
                 s.mode = mode;
                 // a beatboxer waits with the jaw nearly closed: part of the same change, so that a
                 // note held in the old mode or a restore can't come between them
@@ -395,7 +413,20 @@ impl Bridge {
                 if let Some(ready) = &ready {
                     s.artic.merge(ready);
                 }
+                let creature_cfg = (mode == Mode::Bestiary).then(|| (s.creature.clone(), s.cparams.get(&s.creature).cloned().unwrap_or_default(), s.key_call.clone()));
                 drop(s);
+                let fs = shared.sample_rate();
+                if let Some((cid, saved, kc)) = creature_cfg {
+                    if fs >= MIN_SAMPLE_RATE
+                        && let Some(def) = chimera::creatures::creature_by_id(&cid)
+                    {
+                        let init: Vec<(usize, f64)> = saved.iter().filter_map(|(k, v)| def.param_index(k).map(|i| (i, *v))).collect();
+                        shared.send_creature(Some(PreparedCreature::build(fs, def, &init)));
+                        shared.set_creature_key_call(kc.as_deref().and_then(|id| def.call_index(id)));
+                    }
+                } else if was_bestiary {
+                    shared.send_creature(None);
+                }
                 shared.edit(|p| {
                     p.mode = Some(mode);
                     if let Some(ready) = &ready {
@@ -502,6 +533,67 @@ impl Bridge {
                     (s.body, s.speech.rate)
                 };
                 shared.send_pad(plan_pad(&ipa, body, rate));
+            }
+            Command::Creature { id, params } => {
+                if id == "human" {
+                    shared.send_creature(None);
+                    return;
+                }
+                let Some(def) = chimera::creatures::creature_by_id(&id) else { return };
+                let merged = {
+                    let mut s = settings();
+                    s.creature = id.clone();
+                    s.key_call = None;
+                    let entry = s.cparams.entry(id).or_default();
+                    if let Some(p) = params {
+                        for (k, v) in p {
+                            entry.insert(k, v);
+                        }
+                    }
+                    entry.clone()
+                };
+                let fs = shared.sample_rate();
+                if fs >= MIN_SAMPLE_RATE {
+                    let init: Vec<(usize, f64)> = merged.iter().filter_map(|(k, v)| def.param_index(k).map(|i| (i, *v))).collect();
+                    shared.send_creature(Some(PreparedCreature::build(fs, def, &init)));
+                    shared.set_creature_key_call(None);
+                }
+            }
+            Command::Cparams { values } => {
+                let cid = {
+                    let mut s = settings();
+                    let cid = s.creature.clone();
+                    let entry = s.cparams.entry(cid.clone()).or_default();
+                    for (k, v) in &values {
+                        entry.insert(k.clone(), *v);
+                    }
+                    cid
+                };
+                if let Some(def) = chimera::creatures::creature_by_id(&cid) {
+                    for (k, v) in values {
+                        if let Some(idx) = def.param_index(&k) {
+                            shared.set_creature_param(idx, v);
+                        }
+                    }
+                }
+            }
+            Command::Call { id, pitch, amp } => {
+                let cid = settings().creature.clone();
+                if let Some(def) = chimera::creatures::creature_by_id(&cid)
+                    && let Some(idx) = def.call_index(&id)
+                {
+                    shared.trigger_creature_call(idx, pitch, amp.unwrap_or(1.0));
+                }
+            }
+            Command::StopCall => shared.stop_creature_call(),
+            Command::KeyCall { id } => {
+                let cid = {
+                    let mut s = settings();
+                    s.key_call = id.clone();
+                    s.creature.clone()
+                };
+                let idx = id.as_deref().and_then(|call_id| chimera::creatures::creature_by_id(&cid)?.call_index(call_id));
+                shared.set_creature_key_call(idx);
             }
             Command::Param { .. } | Command::ParamEnd { .. } | Command::Grip { .. } | Command::Edit { .. } => {}
         }

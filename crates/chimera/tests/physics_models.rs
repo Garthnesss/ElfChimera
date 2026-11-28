@@ -484,3 +484,144 @@ fn wave_a_anatomy_warp_growl_belt_and_throat_mic_behave_physically_and_zero_allo
     let after = ALLOC_COUNT.with(|c| c.get());
     assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
 }
+
+#[test]
+fn wave_b_syrinx_brass_reed_haskins_and_talkbox_behave_physically_and_zero_alloc() {
+    chimera::init();
+
+    // 1. Syrinx ('01) dual-labia hybrid in HumanVoice: oscillates across sample rates and generates
+    //    a genuine second independent pitch peak when `syrinx_interval` != 0.
+    for fs in [32000.0, 48000.0, 96000.0] {
+        for model in [3u8, 4u8] {
+            let mut e = Engine::new(fs);
+            e.set_source(&SourcePatch {
+                f0: Some(180.0),
+                pressure: Some(9.5),
+                tension: Some(0.55),
+                vibrato_depth: Some(0.0),
+                drift: Some(0.0),
+                roughness: Some(0.0),
+                glottis_model: Some(model),
+                syrinx_interval: Some(7.0),
+                ..Default::default()
+            });
+            e.set_gate(1.0);
+            let mut out = vec![0.0f32; (fs * 0.4) as usize];
+            e.render(&mut out);
+            assert!(out.iter().all(|x| x.is_finite() && x.abs() < 4.0), "non-finite output for glottis_model={model} at fs={fs}");
+            assert!(rms(&out[out.len() / 2..]) > 0.003, "silent output for glottis_model={model} at fs={fs}");
+            e.set_gate(0.0);
+            let mut rel = vec![0.0f32; (fs * 0.4) as usize];
+            e.render(&mut rel);
+            assert_eq!(e.denormal_states(), 0, "denormals after release for glottis_model={model} at fs={fs}");
+        }
+    }
+
+    let syrinx_fifth_power = |interval: f64| {
+        let mut e = Engine::new(48000.0);
+        e.set_source(&SourcePatch {
+            f0: Some(220.0),
+            pressure: Some(9.5),
+            tension: Some(0.5),
+            vibrato_depth: Some(0.0),
+            drift: Some(0.0),
+            roughness: Some(0.0),
+            glottis_model: Some(3),
+            syrinx_interval: Some(interval),
+            ..Default::default()
+        });
+        e.set_gate(1.0);
+        let mut out = vec![0.0f32; 24000];
+        e.render(&mut out);
+        let tail = &out[8000..];
+        // f0 = 220 Hz; +7 st = 329.63 Hz (not a harmonic of 220 Hz, whose harmonics are 220, 440, 660!)
+        let p_fifth = band_power(tail, 48000.0, 322.0, 338.0, 9);
+        let p_root = band_power(tail, 48000.0, 212.0, 228.0, 9);
+        p_fifth / p_root.max(1e-24)
+    };
+    let unison_ratio = syrinx_fifth_power(0.0);
+    let fifth_ratio = syrinx_fifth_power(7.0);
+    assert!(
+        fifth_ratio > unison_ratio * 4.0,
+        "Syrinx +7 st interval must radiate an independent 330 Hz second voice over 220 Hz: unison={unison_ratio:.5}, fifth={fifth_ratio:.5}"
+    );
+
+    // 2. Haskins '89 + Rothenberg '68 active voiced-stop cavity expansion: engages on voiced /b/
+    //    (lip_ap closed, velum closed, voiced=true) and stays off on voiceless /p/ (voiced=false).
+    let run_stop = |res_tuning: u8, voiced: bool| {
+        let mut e = Engine::new(48000.0);
+        e.set_artic(&ArticPatch::default().with(ArticKey::Jaw, 0.9).with(ArticKey::LipAp, -0.3).with(ArticKey::Velum, -0.2), Some(true));
+        e.set_source(&SourcePatch {
+            f0: Some(120.0),
+            pressure: Some(9.0),
+            voiced: Some(voiced),
+            resonance_tuning: Some(res_tuning),
+            throat_mic: Some(0.4),
+            ..Default::default()
+        });
+        e.set_gate(1.0);
+        let mut out = vec![0.0f32; 7200];
+        e.render(&mut out);
+        assert!(out.iter().all(|x| x.is_finite()));
+        (e.voice().obstruent_exp, e.voice().artic.effective.root, e.voice().artic.effective.larynx)
+    };
+    let (exp_stock, root_stock, lar_stock) = run_stop(0, true);
+    let (exp_haskins_b, root_haskins_b, lar_haskins_b) = run_stop(2, true);
+    let (exp_haskins_p, _, _) = run_stop(2, false);
+    assert_eq!(exp_stock, 0.0);
+    assert_eq!(exp_haskins_p, 0.0, "voiceless stop /p/ must not trigger voiced-obstruent cavity expansion");
+    assert!(
+        exp_haskins_b > 0.5 && root_haskins_b > root_stock + 0.2 && lar_haskins_b < lar_stock - 0.2,
+        "Haskins89 + Rothenberg68 must advance tongue root and lower larynx on voiced /b/: exp={exp_haskins_b:.3}, root={root_haskins_b:.3}, lar={lar_haskins_b:.3}"
+    );
+
+    // 3. Sidechain Physical Talkbox (1973 Heil Talk Box in FDTD): external sawtooth shapes into distinct vowels
+    //    even with vocal cords whispered/silent (`voiced = false`).
+    let fs = 48000.0;
+    let n = 16000usize;
+    let carrier: Vec<f32> = (0..n).map(|i| 2.0 * (((i as f64 * 140.0) / fs).fract() as f32) - 1.0).collect();
+    let talkbox_vowel = |artic: ArticPatch, label: &str| {
+        let mut e = Engine::new(fs);
+        e.set_artic(&artic, Some(true));
+        e.set_source(&SourcePatch { voiced: Some(false), pressure: Some(5.0), talkbox: Some(1.0), ..Default::default() });
+        e.set_gate(1.0);
+        let mut out = vec![0.0f32; n];
+        e.render_with_carrier(&mut out, Some(&carrier));
+        assert!(out.iter().all(|x| x.is_finite()));
+        let tail = &out[6000..];
+        assert!(rms(tail) > 0.005, "talkbox vowel {label} should be clearly audible");
+        let f1_band = band_power(tail, fs, 550.0, 1050.0, 16);
+        let f2_hi = band_power(tail, fs, 1900.0, 3100.0, 20);
+        f2_hi / f1_band.max(1e-24)
+    };
+    let vt = &chimera::phonetics::planner::vowel_table()["male"];
+    let ratio_i = talkbox_vowel(vt["i"].artic, "/i/");
+    let ratio_a = talkbox_vowel(vt["ɑ"].artic, "/ɑ/");
+    assert!(
+        ratio_i > ratio_a * 3.0,
+        "Sidechain Talkbox must filter external carrier through articulating 3D vowel formants: /i/={ratio_i:.4} vs /ɑ/={ratio_a:.4}"
+    );
+
+    // 4. Zero heap allocations across all Wave B engine parameters & carrier injection
+    let mut e = Engine::new(48000.0);
+    e.set_gate(1.0);
+    let mut buf = [0.0f32; 256];
+    let c_sub = &carrier[..256];
+    e.render_with_carrier(&mut buf, Some(c_sub));
+    let before = ALLOC_COUNT.with(|c| c.get());
+    for gm in 0..=4u8 {
+        for rt in 0..=2u8 {
+            e.set_source(&SourcePatch {
+                glottis_model: Some(gm),
+                resonance_tuning: Some(rt),
+                syrinx_interval: Some(-5.0 + 3.0 * gm as f64),
+                talkbox: Some(if gm % 2 == 0 { 0.7 } else { 0.0 }),
+                ..Default::default()
+            });
+            e.render_with_carrier(&mut buf, Some(c_sub));
+            assert!(buf.iter().all(|x| x.is_finite()));
+        }
+    }
+    let after = ALLOC_COUNT.with(|c| c.get());
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
+}

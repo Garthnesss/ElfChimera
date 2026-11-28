@@ -415,6 +415,11 @@ export class AudioEngine {
     ipc({ type: "followHost", on });
   }
 
+  /** What MIDI keys do in Bestiary mode (`null` = held voice, `callId` = trigger call). */
+  pluginKeyCall(id: string | null): void {
+    ipc({ type: "keyCall", id });
+  }
+
   /** Route the voice through the close-mic chain (on) or straight to the output (off). */
   setMic(on: boolean): void {
     if (inPlugin) return ipc({ type: "mic", on });

@@ -56,6 +56,18 @@ impl LipReed {
         self.opening = a;
         a
     }
+
+    pub fn flush_tiny(&mut self) {
+        use crate::airway::network::tiny;
+        tiny(&mut self.h);
+        tiny(&mut self.v);
+        tiny(&mut self.opening);
+    }
+
+    pub fn denormal_states(&self) -> usize {
+        use crate::airway::network::is_denormal;
+        [self.h, self.v, self.opening].iter().filter(|x| is_denormal(**x)).count()
+    }
 }
 
 /// Supraglottal whistle: van der Pol oscillator excited by the jet (flow through the constriction)

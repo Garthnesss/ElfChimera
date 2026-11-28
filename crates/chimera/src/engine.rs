@@ -55,7 +55,7 @@ pub struct Engine {
     scratch: Vec<Gesture>,
     beat: BeatPlayer,
     /// a creature playing instead of the human voice (whose clock then stands still)
-    creature: Option<CreatureVoice>,
+    creature: Option<Box<CreatureVoice>>,
 }
 
 impl Engine {
@@ -142,6 +142,16 @@ impl Engine {
         self.voice.bend = ratio;
     }
 
+    /// Reseed biological PRNGs and slow drift for uncorrelated multi-throat ensembles.
+    pub fn reseed(&mut self, seed: u32) {
+        self.voice.reseed(seed);
+    }
+
+    /// Mark this engine's human voice as an auxiliary ensemble throat.
+    pub fn set_auxiliary(&mut self, aux: bool) {
+        self.voice.set_auxiliary(aux);
+    }
+
     pub fn set_gate(&mut self, level: f64) {
         self.gate_level = level;
         self.voice.set_gate(level);
@@ -156,15 +166,31 @@ impl Engine {
     /// these settings (param index, value). Returns its definition. Allocates (a new airway).
     pub fn set_creature(&mut self, def: Option<&'static CreatureDef>, initial: &[(usize, f64)]) -> Option<&'static CreatureDef> {
         self.creature = def.map(|d| {
-            let mut c = CreatureVoice::new(d, self.sample_rate, initial);
+            let mut c = Box::new(CreatureVoice::new(d, self.sample_rate, initial));
             c.set_gate(self.gate_level);
             c
         });
         def
     }
 
+    /// Build and warm up a [`CreatureVoice`] off the audio thread for [`Engine::install_creature`].
+    pub fn prepare_creature(sample_rate: f64, def: &'static CreatureDef, initial: &[(usize, f64)]) -> Box<CreatureVoice> {
+        let mut c = Box::new(CreatureVoice::new(def, sample_rate, initial));
+        c.render(&mut [0.0; SUB_BLOCK]);
+        c
+    }
+
+    /// Swap in a pre-built creature (or `None` to return to the human voice) with zero allocations.
+    /// Returns the previous creature so the main thread can free it outside the audio lock.
+    pub fn install_creature(&mut self, mut next: Option<Box<CreatureVoice>>) -> Option<Box<CreatureVoice>> {
+        if let Some(c) = next.as_mut() {
+            c.set_gate(self.gate_level);
+        }
+        core::mem::replace(&mut self.creature, next)
+    }
+
     pub fn creature(&self) -> Option<&CreatureVoice> {
-        self.creature.as_ref()
+        self.creature.as_deref()
     }
 
     /// The performer's settings for the creature (param index, value).
@@ -242,6 +268,11 @@ impl Engine {
 
     /// Render `out.len()` samples.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_with_carrier(out, None);
+    }
+
+    /// Render `out.len()` samples, optionally driving the physical talkbox port from `carrier`.
+    pub fn render_with_carrier(&mut self, out: &mut [f32], carrier: Option<&[f32]>) {
         let mut i = 0;
         while i < out.len() {
             let phase = (self.pos % SUB_BLOCK as u64) as usize;
@@ -249,9 +280,10 @@ impl Engine {
                 self.sub_block_start();
             }
             let n = (SUB_BLOCK - phase).min(out.len() - i);
+            let sub_carrier = carrier.map(|c| &c[i.min(c.len())..(i + n).min(c.len())]);
             match self.creature.as_mut() {
                 Some(c) => c.render(&mut out[i..i + n]),
-                None => self.voice.render(&mut out[i..i + n]),
+                None => self.voice.render_with_carrier(&mut out[i..i + n], sub_carrier),
             }
             i += n;
             self.pos += n as u64;

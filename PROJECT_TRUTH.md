@@ -24,6 +24,7 @@ All three physics upgrades are exposed as live parameters in the plugin (automat
    - `resonanceTuning`:
      - **`Off` (0)**: Upstream skull-fixed tongue body and pitch-independent vowel targets.
      - **`Sundberg '75` (1)**: *Mermelstein (1973) / Maeda (1990)* jaw-coupled tongue carriage + *Sundberg (1975)* soprano/belt formant tuning (jaw and larynx automatically open/adjust on high notes so $F_1$ tracks above $f_0$, eliminating hollow high notes).
+     - **`Haskins '89` (2)**: *Saltzman & Munhall (1989)* inter-articulator jaw/lip/tongue synergy + *Rothenberg (1968)* active voiced-stop supraglottal cavity expansion sustaining pre-burst voice bars on `/b, d, g/`.
 
 2. **Airway Boundary-Layer Losses (`lossModel`)**
    - **`Stock` (0)**: Upstream frequency-frozen viscous drag (`ω = 2π · 700 Hz`) with zero wall heat-conduction loss.

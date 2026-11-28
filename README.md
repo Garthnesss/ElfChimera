@@ -13,15 +13,18 @@ A physical-modeling voice synthesizer in the browser and DAW (`AUv2`, `VST3`, `C
 
 All four selectors default to `0` (`Stock` / `Off`) for bit-exact upstream parity and switch live on the audio thread with zero allocations:
 
-1. **Glottis (`glottis_model`)**: `0 = Stock` (raised-cosine) · `1 = Fant LF '85` (exponential return-phase tail & pitch-coordinated $O_q$) · `2 = Two-Mass '72` (Ishizaka–Flanagan 1972 / Story–Titze 1995 self-oscillating mucosal-wave two-mass folds with Pelorson mobile flow separation).
+1. **Glottis (`glottis_model`)**: `0 = Stock` (raised-cosine) · `1 = Fant LF '85` (exponential return-phase tail & pitch-coordinated $O_q$) · `2 = Two-Mass '72` (Ishizaka–Flanagan 1972 / Story–Titze 1995 self-oscillating two-mass folds) · `3 = Syrinx '01` (Gardner–Mindlin dual-bronchus avian syrinx in the human throat with `-12..+12 st` `Harmony`) · `4 = Brass Reed '65` (Backus/Fletcher outward-striking brass/elephant lip-reed valve).
 2. **Wall Loss (`loss_model`)**: `0 = Stock` (frozen 700 Hz viscous) · `1 = Kirchhoff '87` (Kirchhoff / Sondhi–Schroeter $\sqrt{\omega}$ diffusive viscous boundary shelf + AC-coupled wall thermal heat-conduction shunt).
 3. **Fricative (`fricative_model`)**: `0 = Stock` (1-pole obstacle) · `1 = Shadle '85` (dynamic sublingual side-branch cavity for `/ʃ ʒ tʃ dʒ/`, incisor crown baffle, obstacle vs. palatal/velar wall-jet vs. lip spoiler split, and 4-pole `-24 dB/oct` jet rolloff).
-4. **Resonance (`res_tuning`)**: `0 = Off` · `1 = Sundberg '75` (Mermelstein / Maeda jaw-coupled tongue carriage + Sundberg high-pitch $F_1 \ge f_0$ jaw/lip opening).
+4. **Resonance (`res_tuning`)**: `0 = Off` · `1 = Sundberg '75` (Mermelstein / Maeda jaw-coupled tongue carriage + Sundberg high-pitch $F_1 \ge f_0$ jaw/lip opening) · `2 = Haskins '89` (Saltzman–Munhall jaw/lip/tongue synergy + Rothenberg 1968 active voiced-stop cavity expansion).
 
-## Wave A Morph, Growl/Belt & Studio Producer Rig
+## Wave A & Wave B Studio Vocal & Ensemble Features
 
 - **Decoupled Anatomy Warp (`tract_scale`, `pharynx_warp`)**: Scale vocal-tract length (`65% Elf` … `155% Giant`) and pharynx-to-oral ratio (`65% Bright` … `145% Deep`) independently of vocal-fold pitch/mass (`Morph` encoder page & DAW automation).
 - **Supraglottic Growl (`growl`) & Belt (`belt`)**: Self-oscillating Titze/Bailly ventricular false-fold subharmonic valve (`f0 / 2` *kargyraa* & rock growl) and Titze–Worley megaphonic belt constrictor (`Tone` / `Morph` / `Tongue` pages).
+- **Multi-Throat Doubler & 4-Voice Polyphonic SATB Choir (`ensemble`, `ensemble_spread`)**: Physical dual-airway stereo double-tracker (`DBL`, uncorrelated biological drift/jitter + ±3.2% tract detune + 14 ms consonant stagger) and 4-voice polyphonic `SATB` choir (`Bass`, `Tenor`, `Alto`, `Soprano` sharing each lyric syllable across simultaneous chord notes, with per-voice MPE bend).
+- **Sidechain Physical Talkbox (`talkbox` + `"Talkbox Sidechain"` input)**: Route any external synth, guitar, or drum track into ElfChimera's DAW sidechain input to drive the articulating 3D FDTD pharynx/mouth like a 1973 Heil Talk Box (with automatic internal PolyBLEP sawtooth carrier fallback when unrouted).
+- **Bestiary Mode in DAW**: Play non-human physical airways (`Songbird`, `Seal`, `Alligator`, `Elephant`) directly inside Ableton Live with live airway telemetry, calls, and MIDI pitch/call mapping.
 - **3-Port Sub Mic & Studio Rig (`throat_mic`, `sing_pdc`, `studio_mic`, `stereo_width`)**: Differentiated throat/cheek wall contact-mic blend (`Sub mic`), optional `180 ms` Sing pre-beat vowel-on-grid PDC (`On-beat`), global proximity/compressor `Mic FX`, and 100% mono-compatible mid/side head-baffle `Stereo` width (`Studio` page in the DAW plugin).
 
 ## Vision & scope

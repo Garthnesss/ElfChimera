@@ -126,8 +126,8 @@ function readoutRoom(format: EncoderSpec["format"], at: (pos: number) => number)
   const values = new Set<string>(), units = new Set<string>();
   for (let i = 0; i <= 96; i++) {
     const f = format(at(i / 96));
-    values.add(f.value.replace(/\d/g, "0"));
-    if (f.unit) units.add(f.unit.replace(/\d/g, "0"));
+    for (const d of "0123456789") values.add(f.value.replace(/\d/g, d));
+    if (f.unit) for (const d of "01") units.add(f.unit.replace(/\d/g, d));
   }
   return { values: [...values], units: [...units] };
 }

@@ -33,6 +33,10 @@ fn params() -> VoiceParams {
         belt: 0.0,
         growl: 0.0,
         throat_mic: 0.0,
+        syrinx_interval: 0.0,
+        talkbox: 0.0,
+        ensemble: 0,
+        ensemble_spread: 0.45,
         sing_pdc: false,
         studio_mic: false,
         restart: true,
@@ -1466,4 +1470,134 @@ fn clipboard_shortcuts_reach_the_editor() {
         bridge.command(&format!(r#"{{"rev":{rev},"type":"edit","action":"{action}"}}"#));
     }
     assert_eq!(*seen.lock().unwrap(), [EditAction::Cut, EditAction::Copy, EditAction::Paste, EditAction::SelectAll]);
+}
+
+#[test]
+fn wave_b_doubler_satb_choir_sidechain_talkbox_and_bestiary_work() {
+    use chimera_plugin::bridge::{Bridge, ParamHost};
+    use chimera_plugin::core::PreparedCreature;
+    use std::sync::Arc;
+
+    // 1. Dual-throat physical Doubler (`ensemble = 1`): decorrelated true stereo without mono cancellation,
+    //    and synchronized legato melisma glides (`"high - hour"`) across both throats.
+    let shared = Shared::default();
+    let mel_settings = Settings { lyrics: "high - hour".into(), ..Default::default() };
+    let mut c = core_with(&mel_settings, &shared);
+    let dbl = VoiceParams { ensemble: 1, ensemble_spread: 0.75, ..params() };
+    let n = (FS * 0.45) as usize;
+    let (mut left, mut right) = (vec![0.0f32; n], vec![0.0f32; n]);
+    c.begin_block(&dbl, Transport::default(), &shared);
+    c.event(on(60));
+    let lead_tag = c.singer().sounding_tag().expect("lead voice sounding");
+    let dbl_tag = c.aux_singer(0).sounding_tag().expect("doubler voice sounding");
+    c.render_stereo_with_carrier(&mut left, &mut right, None);
+    c.end_block(n, &shared);
+    // Legato melisma (`"-"` while key 60 is still held): BOTH lead and doubler must glide on the held vowel tag!
+    c.begin_block(&dbl, Transport::default(), &shared);
+    c.event(on(64));
+    assert_eq!(c.singer().sounding_tag(), Some(lead_tag), "lead voice must glide melisma on the same vowel tag");
+    assert_eq!(c.aux_singer(0).sounding_tag(), Some(dbl_tag), "doubler voice must glide melisma in sync without re-articulating");
+    c.end_block(0, &shared);
+    let rms_fn = |x: &[f32]| (x.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / x.len() as f64).sqrt();
+    let diff: Vec<f32> = left[n / 3..].iter().zip(&right[n / 3..]).map(|(l, r)| l - r).collect();
+    let sum: Vec<f32> = left[n / 3..].iter().zip(&right[n / 3..]).map(|(l, r)| 0.5 * (l + r)).collect();
+    let l_rms = rms_fn(&left[n / 3..]);
+    assert!(l_rms > 0.01 && rms_fn(&diff) > 0.002, "Doubler must render audible decorrelated L/R throats: l={l_rms:.4}, diff={:.4}", rms_fn(&diff));
+    assert!(rms_fn(&sum) > l_rms * 0.45, "Doubler must sum cleanly to mono without destructive phase cancellation");
+
+    // 2. 4-Voice Polyphonic SATB Choir (`ensemble = 2`): simultaneous chord notes share the SAME syllable!
+    let shared = Shared::default();
+    let settings = Settings { lyrics: "one two three".into(), ..Default::default() };
+    let mut c = core_with(&settings, &shared);
+    let choir = VoiceParams { ensemble: 2, ensemble_spread: 0.6, ..params() };
+    let mut l_ch = vec![0.0f32; 22050];
+    let mut r_ch = vec![0.0f32; 22050];
+    c.begin_block(&choir, Transport::default(), &shared);
+    for m in [48u8, 55, 64, 72] {
+        c.event(on(m));
+    }
+    c.render_stereo_with_carrier(&mut l_ch, &mut r_ch, None);
+    c.end_block(l_ch.len(), &shared);
+    assert_eq!(c.singer().cursor(), 1, "a 4-note chord in SATB Choir must consume 1 lyric syllable ('one'), leaving cursor at 'two'");
+    assert!(rms_fn(&l_ch[4000..]) > 0.01 && rms_fn(&r_ch[4000..]) > 0.01);
+    // Releasing the first chord and striking a second chord advances to 'three' (cursor -> 2)
+    c.begin_block(&choir, Transport::default(), &shared);
+    for m in [48u8, 55, 64, 72] {
+        c.event(off(m));
+    }
+    for m in [50u8, 57, 65, 74] {
+        c.event(on(m));
+    }
+    c.render_stereo_with_carrier(&mut l_ch[..4096], &mut r_ch[..4096], None);
+    assert_eq!(c.singer().cursor(), 2, "second chord advances to the second syllable ('two'), leaving cursor at index 2 ('three')");
+
+    // 3. Sidechain Physical Talkbox through Core
+    let shared = Shared::default();
+    let settings = Settings { mode: Mode::Play, voiced: false, ..Default::default() };
+    let mut c = core_with(&settings, &shared);
+    let tb_p = VoiceParams { talkbox: 1.0, ..params() };
+    let sc: Vec<f32> = (0..8192).map(|i| 2.0 * (((i as f64 * 130.81) / FS).fract() as f32) - 1.0).collect();
+    let mut tb_out = vec![0.0f32; 8192];
+    c.begin_block(&tb_p, Transport::default(), &shared);
+    c.event(on(48));
+    c.render_with_carrier(&mut tb_out, Some(&sc));
+    assert!(rms_fn(&tb_out[2048..]) > 0.005, "Sidechain Talkbox in Core must radiate audible vowel-shaped carrier");
+
+    // 4. Bestiary mode in Core & Bridge: creature install, call playback, MIDI notes, and `/ctele`
+    struct DummyHost;
+    impl ParamHost for DummyHost {
+        fn begin(&self, _: &str) {}
+        fn set(&self, _: &str, _: f32) {}
+        fn end(&self, _: &str) {}
+        fn values(&self) -> Vec<(String, f32)> {
+            Vec::new()
+        }
+    }
+    let params_arc = Arc::new(ChimeraParams::default());
+    let shared_arc = Arc::new(Shared::default());
+    let mut c = core(&shared_arc);
+    let bridge = Bridge::new(params_arc.clone(), shared_arc.clone(), Box::new(DummyHost));
+    let rev = shared_arc.revision.load(Ordering::Relaxed);
+    bridge.command(&format!(r#"{{"rev":{rev},"type":"mode","mode":"bestiary"}}"#));
+    bridge.command(&format!(r#"{{"rev":{rev},"type":"creature","id":"elephant"}}"#));
+    bridge.command(&format!(r#"{{"rev":{rev},"type":"call","id":"trumpet"}}"#));
+    let mut bestiary_out = vec![0.0f32; 16384];
+    shared_arc.watch();
+    c.begin_block(&params(), Transport::default(), &shared_arc);
+    c.render(&mut bestiary_out);
+    c.end_block(bestiary_out.len(), &shared_arc);
+    assert!(peak(&bestiary_out) > 0.005, "Bestiary elephant trumpet call must produce audible output in Core");
+    let reply = bridge.request("/ctele");
+    let body_str = String::from_utf8_lossy(&reply.body);
+    assert!(body_str.contains(r#""id":"elephant""#), "expected elephant CreatureTelemetry from /ctele, got {body_str}");
+    let _ = PreparedCreature::build;
+
+    // 5. Real-time CPU load measurement across Solo (1 throat), Doubler (2 throats), and SATB Choir (4 throats) at 48 kHz & 96 kHz
+    for sr in [48_000.0f64, 96_000.0] {
+        for (label, ens, notes) in [("Solo", 0u8, &[60u8][..]), ("Doubler", 1, &[60][..]), ("SATB-4", 2, &[48, 55, 64, 72][..])] {
+            let sh = Shared::default();
+            let st = Settings::default();
+            let pr = Prepared::of(&st, &sh);
+            sh.restart(sr);
+            let vp = VoiceParams { ensemble: ens, ensemble_spread: 0.5, ..params() };
+            let mut core_bench = Core::new(sr, &st, &pr, vp, &sh);
+            sh.adopt(pr);
+            let frames = sr as usize; // 1.0 s of rendered audio
+            let (mut bl, mut br) = (vec![0.0f32; 512], vec![0.0f32; 512]);
+            core_bench.begin_block(&vp, Transport::default(), &sh);
+            for &m in notes {
+                core_bench.event(on(m));
+            }
+            core_bench.end_block(0, &sh);
+            let t0 = std::time::Instant::now();
+            for _ in 0..(frames / 512) {
+                core_bench.begin_block(&vp, Transport::default(), &sh);
+                core_bench.render_stereo_with_carrier(&mut bl, &mut br, None);
+                core_bench.end_block(512, &sh);
+            }
+            let elapsed = t0.elapsed().as_secs_f64();
+            let rt_pct = 100.0 * elapsed / (frames as f64 / sr);
+            eprintln!("CPU bench @ {:.0} kHz [{label}]: {:.1}% real-time ({:.1}x faster than real-time)", sr / 1000.0, rt_pct, 100.0 / rt_pct.max(0.01));
+        }
+    }
 }

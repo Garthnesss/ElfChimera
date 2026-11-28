@@ -5,14 +5,17 @@
 //! [`Core::reset`] don't block, allocate or free. The audio thread only `try_lock`s, and what it
 //! replaces it hands back through [`Pending`] for the main thread to free.
 
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, Ordering};
 
 use chimera::anatomy::human::{ArticKey, ArticPatch, BodyMix};
 use chimera::control::score::{Gesture, Label};
 use chimera::control::singer::{Singer, syllables_from};
+use chimera::creatures::types::{CreatureDef, ParamRole};
+use chimera::creatures::voice::{CreatureTelemetry, CreatureVoice};
 use chimera::engine::{Engine, SUB_BLOCK};
-use chimera::math::{exp, midi_to_hz, pow};
+use chimera::math::{cents_to_ratio, exp, js_round, log2, midi_to_hz, pow, sqrt};
 use chimera::phonetics::Syllable;
 use chimera::phonetics::beatbox::{BEAT_PRESETS, BeatStep, parse_beat};
 use chimera::phonetics::sing::LiveSyllable;
@@ -91,8 +94,69 @@ pub enum Mode {
     Play,
     /// each note says the next line
     Speak,
+    /// non-human creature airways (Songbird, Seal, Alligator, Elephant)
+    Bestiary,
     /// the sequencer follows the host, and notes are pads or a hum
     Beatbox,
+}
+
+/// Multi-throat vocal ensemble mode.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EnsembleMode {
+    /// Single physical airway (100% stock mono behavior).
+    #[default]
+    Solo = 0,
+    /// Dual-throat physical stereo double-tracker (independent drift/jitter + ±tract/timing offset).
+    Doubler = 1,
+    /// 4-throat polyphonic SATB choir (chord-aware lyric cursor + per-voice MPE).
+    Choir4 = 2,
+}
+
+impl EnsembleMode {
+    #[inline]
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => EnsembleMode::Doubler,
+            2 => EnsembleMode::Choir4,
+            _ => EnsembleMode::Solo,
+        }
+    }
+}
+
+/// Map a MIDI key into a creature's pitch parameter range by whole-octave shifts (matches `store.ts`).
+pub fn creature_key_hz(midi: u8, min_hz: f64, max_hz: f64) -> f64 {
+    let min_hz = min_hz.max(1.0);
+    let max_hz = max_hz.max(min_hz);
+    let shift = js_round(log2(sqrt(min_hz * max_hz) / midi_to_hz(60.0)));
+    let mut f = midi_to_hz(midi as f64) * pow(2.0, shift);
+    while f > max_hz {
+        f *= 0.5;
+    }
+    while f < min_hz {
+        f *= 2.0;
+    }
+    f.min(max_hz)
+}
+
+/// Pre-allocated creature runtime and double-buffered telemetry built off the audio thread.
+pub struct PreparedCreature {
+    pub voice: Box<CreatureVoice>,
+    pub tele_core: CreatureTelemetry,
+    pub tele_shared: CreatureTelemetry,
+    pub pitch_param: Option<(usize, f64, f64)>,
+}
+
+impl PreparedCreature {
+    pub fn build(sample_rate: f64, def: &'static CreatureDef, initial: &[(usize, f64)]) -> Self {
+        let mut voice = Engine::prepare_creature(sample_rate, def, initial);
+        let mut tele_core = voice.new_telemetry();
+        let mut tele_shared = voice.new_telemetry();
+        voice.telemetry(&mut tele_core);
+        voice.telemetry(&mut tele_shared);
+        let pitch_param = def.params.iter().enumerate().find(|(_, p)| p.role == Some(ParamRole::Pitch)).map(|(i, p)| (i, p.min, p.max));
+        PreparedCreature { voice, tele_core, tele_shared, pitch_param }
+    }
 }
 
 /// The sound a host note plays in Beatbox: General MIDI's drum kit on the ten mouth sounds.
@@ -168,11 +232,36 @@ pub struct Settings {
     pub start_syllable: usize,
     pub speech: SpeechSettings,
     pub beat: BeatSettings,
+    /// active creature id in Bestiary mode
+    pub creature: String,
+    /// saved per-creature parameter overrides
+    pub cparams: BTreeMap<String, BTreeMap<String, f64>>,
+    /// Bestiary key mode (`None` = held voice, `Some(call_id)` = trigger call)
+    pub key_call: Option<String>,
+}
+
+fn default_creature() -> String {
+    "songbird".to_string()
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { version: 1, lyrics: DEFAULT_LYRICS.to_string(), body: BodyMix::MALE, mode: Mode::Sing, artic: ArticPatch::default(), tip_free: true, voiced: true, f0: 110.0, start_syllable: 0, speech: SpeechSettings::default(), beat: BeatSettings::default() }
+        Settings {
+            version: 1,
+            lyrics: DEFAULT_LYRICS.to_string(),
+            body: BodyMix::MALE,
+            mode: Mode::Sing,
+            artic: ArticPatch::default(),
+            tip_free: true,
+            voiced: true,
+            f0: 110.0,
+            start_syllable: 0,
+            speech: SpeechSettings::default(),
+            beat: BeatSettings::default(),
+            creature: default_creature(),
+            cparams: BTreeMap::new(),
+            key_call: None,
+        }
     }
 }
 
@@ -198,6 +287,10 @@ pub struct VoiceParams {
     pub belt: f32,
     pub growl: f32,
     pub throat_mic: f32,
+    pub syrinx_interval: f32,
+    pub talkbox: f32,
+    pub ensemble: u8,
+    pub ensemble_spread: f32,
     pub sing_pdc: bool,
     pub studio_mic: bool,
     pub restart: bool,
@@ -266,6 +359,13 @@ pub struct Pending {
     beat_steps: Option<Vec<Option<BeatStep>>>,
     hits: Vec<BeatStep>,
     voice: Option<(Box<HumanVoice>, BodyMix)>,
+    doubler_voice: Option<(Box<HumanVoice>, BodyMix)>,
+    creature: Option<Option<PreparedCreature>>,
+    creature_params: [Option<f64>; 16],
+    has_creature_params: bool,
+    creature_call: Option<(usize, Option<f64>, f64)>,
+    stop_call: bool,
+    creature_key_call: Option<Option<usize>>,
     syllables: Option<Vec<LiveSyllable>>,
     speech: Option<NewSpeech>,
     pad: Option<(Vec<Gesture>, u32)>,
@@ -274,6 +374,9 @@ pub struct Pending {
     clear_ui_keys: bool,
     /// what the audio thread replaced, for the main thread to free
     retired_voice: Option<Box<HumanVoice>>,
+    retired_doubler_voice: Option<Box<HumanVoice>>,
+    retired_creature: Option<Box<CreatureVoice>>,
+    retired_ctele: Option<CreatureTelemetry>,
     retired_syllables: Option<Vec<LiveSyllable>>,
     retired_speech: Option<Vec<Vec<Gesture>>>,
     retired_pad: Option<Vec<Gesture>>,
@@ -357,6 +460,8 @@ pub struct Shared {
     /// and a restore can't interleave. Never touched on the audio thread.
     transaction: Mutex<()>,
     pub telemetry: Mutex<TelemetryFrame>,
+    /// creature telemetry swapped cleanly with zero audio-thread allocations (`(snapshot, fresh)`)
+    pub ctelemetry: Mutex<(CreatureTelemetry, bool)>,
     /// the output since the editor last read it, for its spectrum (never grows past its capacity)
     pub scope: Mutex<Vec<f32>>,
     /// samples of telemetry still wanted
@@ -452,6 +557,68 @@ impl Shared {
         self.dirty.store(true, Ordering::Release);
         drop(p);
         drop(freed); // outside the lock: the audio thread must not find it busy for this long
+    }
+
+    /// Send a matched secondary voice for the dual-throat Doubler, built off the audio thread.
+    pub fn send_doubler_voice(&self, voice: Box<HumanVoice>, body: BodyMix) {
+        let mut p = self.lock();
+        if voice.fs_out != p.sample_rate {
+            drop(p);
+            return;
+        }
+        let freed = (p.retired_doubler_voice.take(), p.doubler_voice.replace((voice, body)));
+        self.dirty.store(true, Ordering::Release);
+        drop(p);
+        drop(freed);
+    }
+
+    /// Install a prepared creature (or `None` to return to the human voice), freeing any retired
+    /// creature buffers outside the lock so the audio thread never allocates or deallocates.
+    pub fn send_creature(&self, mut next: Option<PreparedCreature>) {
+        if let Some(bundle) = next.as_mut() {
+            let mut ct = self.ctelemetry.lock().unwrap_or_else(|e| e.into_inner());
+            ct.0 = std::mem::take(&mut bundle.tele_shared);
+            ct.1 = false;
+        } else {
+            self.ctelemetry.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+        }
+        let mut p = self.lock();
+        if let Some(bundle) = next.as_ref()
+            && bundle.voice.fs_out != p.sample_rate
+        {
+            drop(p);
+            return;
+        }
+        let freed = (p.retired_creature.take(), p.retired_ctele.take(), p.creature.replace(next));
+        p.creature_params = [None; 16];
+        p.has_creature_params = false;
+        self.dirty.store(true, Ordering::Release);
+        drop(p);
+        drop(freed);
+    }
+
+    /// Queue creature parameter updates by parameter index (max 16 params, zero allocations).
+    pub fn set_creature_param(&self, idx: usize, val: f64) {
+        if idx >= 16 {
+            return;
+        }
+        self.edit(|p| {
+            p.creature_params[idx] = Some(val);
+            p.has_creature_params = true;
+        });
+    }
+
+    /// Trigger or stop a creature call in Bestiary mode.
+    pub fn trigger_creature_call(&self, call_idx: usize, pitch: Option<f64>, amp: f64) {
+        self.edit(|p| p.creature_call = Some((call_idx, pitch, amp)));
+    }
+
+    pub fn stop_creature_call(&self) {
+        self.edit(|p| p.stop_call = true);
+    }
+
+    pub fn set_creature_key_call(&self, call_idx: Option<usize>) {
+        self.edit(|p| p.creature_key_call = Some(call_idx));
     }
 
     /// New lyrics: for the audio thread, and for the editor to show.
@@ -583,14 +750,47 @@ impl Shared {
     }
 }
 
+/// Auxiliary vocal tract for dual-throat Doubler (`aux[0]`) and 4-voice SATB Choir (`aux[0..3]`).
+struct AuxVoice {
+    engine: Engine,
+    singer: Singer,
+    scratch: [f32; 512],
+}
+
+impl AuxVoice {
+    fn new(sample_rate: f64, body: BodyMix, seed: u32) -> Self {
+        let mut engine = Engine::new(sample_rate);
+        engine.set_body(body);
+        engine.set_auxiliary(true);
+        engine.reseed(seed);
+        engine.render(&mut [0.0; SUB_BLOCK]);
+        let mut singer = Singer::new();
+        singer.body = body;
+        AuxVoice { engine, singer, scratch: [0.0; 512] }
+    }
+
+    fn is_active(&self) -> bool {
+        let v = self.engine.voice();
+        v.gate > 1e-4 || v.score.size() > 0 || self.singer.sounding_note().is_some()
+    }
+}
+
 pub struct Core {
     engine: Engine,
     singer: Singer,
+    aux: [AuxVoice; 3],
+    choir_notes: [Option<(u8, u8)>; 4],
+    choir_age: [u32; 4],
+    choir_clock: u32,
+    samples_rendered: u64,
+    chord_anchor_sample: u64,
+    chord_syl_idx: usize,
+    chord_started: bool,
     mode: Mode,
     params: VoiceParams,
-    /// the Hold breath toggle (Play)
+    /// the Hold breath toggle (Play / Bestiary)
     hold: bool,
-    /// keys down in Play, oldest first
+    /// keys down in Play / Bestiary, oldest first
     play_keys: Vec<u8>,
     /// keys down per owner, as bit masks: a pitch lifts when its last owner lets go
     host_keys: u128,
@@ -598,6 +798,9 @@ pub struct Core {
     start_syllable: usize,
     transport: Transport,
     tele: VoiceTelemetry,
+    ctele: CreatureTelemetry,
+    creature_pitch_param: Option<(usize, f64, f64)>,
+    creature_key_call: Option<usize>,
     block: Vec<f64>,
     labels: [u8; TELE_LABELS],
     /// presses so far (see [`Shared::note_serial`])
@@ -651,6 +854,7 @@ pub struct Core {
     beat_bpm: f64,
     mic_on: bool,
     close_mic: CloseMic,
+    close_mic_r: CloseMic,
     /// keys humming in Beatbox, oldest first
     hums: Vec<Hum>,
     /// samples until the next telemetry snapshot
@@ -678,9 +882,47 @@ impl Core {
         singer.body = settings.body;
         let _ = singer.set_syllables(syllables_from(&prepared.syllables));
         singer.set_cursor(settings.start_syllable);
+        let aux = [
+            AuxVoice::new(sample_rate, settings.body, 0xD00B_1E01),
+            AuxVoice::new(sample_rate, BodyMix::FEMALE, 0xCA01_7002),
+            AuxVoice::new(sample_rate, BodyMix::new(0.85, 0.25), 0x509A_A003),
+        ];
+        let mut ctele = CreatureTelemetry::default();
+        let mut creature_pitch_param = None;
+        let mut creature_key_call = None;
+        if settings.mode == Mode::Bestiary
+            && let Some(def) = chimera::creatures::creature_by_id(&settings.creature)
+        {
+            let mut init_vals = Vec::new();
+            if let Some(saved) = settings.cparams.get(&settings.creature) {
+                for (k, v) in saved {
+                    if let Some(i) = def.param_index(k) {
+                        init_vals.push((i, *v));
+                    }
+                }
+            }
+            let bundle = PreparedCreature::build(sample_rate, def, &init_vals);
+            ctele = bundle.tele_core;
+            creature_pitch_param = bundle.pitch_param;
+            creature_key_call = settings.key_call.as_deref().and_then(|id| def.call_index(id));
+            {
+                let mut ct = shared.ctelemetry.lock().unwrap_or_else(|e| e.into_inner());
+                ct.0 = bundle.tele_shared;
+                ct.1 = false;
+            }
+            let _ = engine.install_creature(Some(bundle.voice));
+        }
         let mut core = Core {
             engine,
             singer,
+            aux,
+            choir_notes: [None; 4],
+            choir_age: [0; 4],
+            choir_clock: 0,
+            samples_rendered: 0,
+            chord_anchor_sample: 0,
+            chord_syl_idx: 0,
+            chord_started: false,
             mode: settings.mode,
             params,
             hold: false,
@@ -690,6 +932,9 @@ impl Core {
             start_syllable: settings.start_syllable,
             transport: Transport::default(),
             tele,
+            ctele,
+            creature_pitch_param,
+            creature_key_call,
             block,
             labels: [0; TELE_LABELS],
             presses: 0,
@@ -725,12 +970,18 @@ impl Core {
             beat_bpm: settings.beat.bpm,
             mic_on: settings.beat.mic,
             close_mic: CloseMic::new(sample_rate),
+            close_mic_r: CloseMic::new(sample_rate),
             hums: Vec::with_capacity(2 * 128),
             tele_due: 0,
             tele_every: (sample_rate / TELEMETRY_RATE) as i64,
         };
-        core.engine.set_source(&SourcePatch { f0: Some(settings.f0), voiced: Some(settings.voiced), ..Default::default() });
+        let init_src = SourcePatch { f0: Some(settings.f0), voiced: Some(settings.voiced), ..Default::default() };
+        core.engine.set_source(&init_src);
         core.engine.set_artic(&settings.artic, Some(settings.tip_free));
+        for av in &mut core.aux {
+            av.engine.set_source(&init_src);
+            av.engine.set_artic(&settings.artic, Some(settings.tip_free));
+        }
         core.engine.set_beat_steps(&settings.beat.steps);
         core.engine.set_beat_tempo(Some(settings.beat.bpm), Some(settings.beat.swing));
         core.apply_params();
@@ -764,11 +1015,17 @@ impl Core {
 
     fn apply_params(&mut self) {
         let p = self.params;
+        let ens = EnsembleMode::from_u8(p.ensemble);
+        let sp = (p.ensemble_spread as f64).clamp(0.0, 1.0);
         self.singer.vibrato = p.vibrato as f64;
+        for av in &mut self.aux {
+            av.singer.vibrato = p.vibrato as f64;
+        }
         // while singing, the notes' own gestures carry the vibrato: a base depth would shake the onset
         let depth = if self.mode == Mode::Play { p.vibrato as f64 } else { 0.0 };
-        // the Breath and Bright dials glide, with the pressure and slide on them (`render`)
-        self.engine.set_source(&SourcePatch {
+        let ts_main = if ens == EnsembleMode::Doubler { (p.tract_scale as f64) * (1.0 - 0.032 * sp) } else { p.tract_scale as f64 };
+        let pw_main = if ens == EnsembleMode::Doubler { (p.pharynx_warp as f64) * (1.0 - 0.022 * sp) } else { p.pharynx_warp as f64 };
+        let base_patch = SourcePatch {
             vibrato_depth: Some(depth),
             vibrato_rate: Some(p.vibrato_rate as f64),
             tension: Some(p.pressed as f64),
@@ -780,14 +1037,40 @@ impl Core {
             loss_model: Some(p.loss_model),
             fricative_model: Some(p.fricative_model),
             resonance_tuning: Some(p.resonance_tuning),
-            tract_scale: Some(p.tract_scale as f64),
-            pharynx_warp: Some(p.pharynx_warp as f64),
+            tract_scale: Some(ts_main),
+            pharynx_warp: Some(pw_main),
             belt: Some(p.belt as f64),
             growl: Some(p.growl as f64),
             throat_mic: Some(p.throat_mic as f64),
+            syrinx_interval: Some(p.syrinx_interval as f64),
+            talkbox: Some(p.talkbox as f64),
             ..Default::default()
-        });
-        self.engine.set_artic(&ArticPatch::default().with(ArticKey::Epilarynx, p.ring as f64), None);
+        };
+        self.engine.set_source(&base_patch);
+        let ring_artic = ArticPatch::default().with(ArticKey::Epilarynx, p.ring as f64);
+        self.engine.set_artic(&ring_artic, None);
+        if ens != EnsembleMode::Solo {
+            // Configure auxiliary throats with natural anatomical & vibrato-rate offsets
+            let ts_offsets = if ens == EnsembleMode::Doubler {
+                [1.0 + 0.032 * sp, 1.0, 1.0]
+            } else {
+                [1.0 - 0.035 * sp, 1.0 - 0.015 * sp, 1.0 - 0.045 * sp]
+            };
+            let pw_offsets = if ens == EnsembleMode::Doubler {
+                [1.0 + 0.022 * sp, 1.0, 1.0]
+            } else {
+                [1.0 - 0.03 * sp, 1.0, 1.0 - 0.02 * sp]
+            };
+            let vib_offsets = [1.03, 0.96, 1.06];
+            for (idx, av) in self.aux.iter_mut().enumerate() {
+                let mut aux_patch = base_patch;
+                aux_patch.tract_scale = Some((p.tract_scale as f64) * ts_offsets[idx]);
+                aux_patch.pharynx_warp = Some((p.pharynx_warp as f64) * pw_offsets[idx]);
+                aux_patch.vibrato_rate = Some((p.vibrato_rate as f64) * vib_offsets[idx]);
+                av.engine.set_source(&aux_patch);
+                av.engine.set_artic(&ring_artic, None);
+            }
+        }
         self.glide_expression();
         // the MPE switch changes which channels bend what
         self.update_bend();
@@ -797,9 +1080,27 @@ impl Core {
     fn update_bend(&mut self) {
         let mpe = self.params.mpe;
         let wheel = if mpe { self.bend[0] } else { self.last_bend };
-        let ch = self.expr_channel as usize;
+        let wheel_ratio = pow(2.0, (wheel as f64 - 0.5) * 2.0 * BEND_RANGE / 12.0);
+        let ens = EnsembleMode::from_u8(self.params.ensemble);
+        let sp = (self.params.ensemble_spread as f64).clamp(0.0, 1.0);
+        let ch = if ens == EnsembleMode::Choir4 {
+            self.choir_notes[0].map_or(self.expr_channel, |(_, c)| c) as usize
+        } else {
+            self.expr_channel as usize
+        };
         let note = if mpe && ch != 0 { pow(2.0, (self.bend[ch] as f64 - 0.5) * 2.0 * MPE_BEND_RANGE / 12.0) } else { 1.0 };
-        self.engine.set_bend(self.key_bend * pow(2.0, (wheel as f64 - 0.5) * 2.0 * BEND_RANGE / 12.0) * note);
+        let det_main = if ens == EnsembleMode::Doubler { cents_to_ratio(-4.5 * sp) } else { 1.0 };
+        self.engine.set_bend(self.key_bend * wheel_ratio * note * det_main);
+        if ens == EnsembleMode::Doubler {
+            self.aux[0].engine.set_bend(self.key_bend * wheel_ratio * note * cents_to_ratio(4.5 * sp));
+        } else if ens == EnsembleMode::Choir4 {
+            let det = [cents_to_ratio(2.5 * sp), cents_to_ratio(-3.0 * sp), cents_to_ratio(3.5 * sp)];
+            for i in 0..3 {
+                let c = self.choir_notes[i + 1].map_or(self.expr_channel, |(_, c)| c) as usize;
+                let n_ratio = if mpe && c != 0 { pow(2.0, (self.bend[c] as f64 - 0.5) * 2.0 * MPE_BEND_RANGE / 12.0) } else { 1.0 };
+                self.aux[i].engine.set_bend(self.key_bend * wheel_ratio * n_ratio * det[i]);
+            }
+        }
     }
 
     /// The lung pressure and brightness, with the sounding note's pressure and slide on the dials.
@@ -831,22 +1132,32 @@ impl Core {
             self.expr_now.0 += dp * self.expr_coef;
             self.expr_now.1 += db * self.expr_coef;
         }
-        self.engine.set_source(&SourcePatch { pressure: Some(self.expr_now.0), brightness: Some(self.expr_now.1), ..Default::default() });
+        let patch = SourcePatch { pressure: Some(self.expr_now.0), brightness: Some(self.expr_now.1), ..Default::default() };
+        self.engine.set_source(&patch);
+        if self.params.ensemble > 0 {
+            for av in &mut self.aux {
+                av.engine.set_source(&patch);
+            }
+        }
     }
 
     /// Put the pressure and brightness where they are going, at once.
     fn settle_expression(&mut self) {
         self.expr_now = self.expression();
         self.expr_moving = false;
-        self.engine.set_source(&SourcePatch { pressure: Some(self.expr_now.0), brightness: Some(self.expr_now.1), ..Default::default() });
+        let patch = SourcePatch { pressure: Some(self.expr_now.0), brightness: Some(self.expr_now.1), ..Default::default() };
+        self.engine.set_source(&patch);
+        for av in &mut self.aux {
+            av.engine.set_source(&patch);
+        }
     }
 
     /// The note now sounding: its channel's expression moves the voice. With nothing sounding the
     /// last one's channel stays, so a release tail keeps following it.
     fn sounding(&self) -> Option<u8> {
         match self.mode {
-            Mode::Sing => self.singer.sounding_note(),
-            Mode::Play => self.play_keys.last().copied(),
+            Mode::Sing => self.singer.sounding_note().or_else(|| self.choir_notes.iter().flatten().map(|(m, _)| *m).next()),
+            Mode::Play | Mode::Bestiary => self.play_keys.last().copied(),
             Mode::Speak | Mode::Beatbox => self.last_on,
         }
     }
@@ -885,23 +1196,163 @@ impl Core {
     }
 
     fn update_gate(&mut self) {
+        let ens = EnsembleMode::from_u8(self.params.ensemble);
+        if self.mode == Mode::Bestiary {
+            let keys_breathe = self.creature_key_call.is_none() && !self.play_keys.is_empty();
+            self.engine.set_gate(if self.hold || keys_breathe { 1.0 } else { 0.0 });
+            for av in &mut self.aux {
+                av.engine.set_gate(0.0);
+            }
+            return;
+        }
+        if ens == EnsembleMode::Choir4 && self.mode == Mode::Play {
+            self.engine.set_gate(if self.hold || self.choir_notes[0].is_some() { 1.0 } else { 0.0 });
+            for i in 0..3 {
+                self.aux[i].engine.set_gate(if self.hold || self.choir_notes[i + 1].is_some() { 1.0 } else { 0.0 });
+            }
+            return;
+        }
         let on = self.mode == Mode::Play && (self.hold || !self.play_keys.is_empty());
-        self.engine.set_gate(if on { 1.0 } else { 0.0 });
+        let g = if on { 1.0 } else { 0.0 };
+        self.engine.set_gate(g);
+        if ens == EnsembleMode::Doubler {
+            self.aux[0].engine.set_gate(g);
+            self.aux[1].engine.set_gate(0.0);
+            self.aux[2].engine.set_gate(0.0);
+        } else {
+            for av in &mut self.aux {
+                av.engine.set_gate(0.0);
+            }
+        }
+    }
+
+    fn pick_choir_slot(&mut self, midi: u8) -> usize {
+        if let Some(i) = self.choir_notes.iter().position(|n| n.is_some_and(|(m, _)| m == midi)) {
+            return i;
+        }
+        let pref = if midi < 53 {
+            0
+        } else if midi < 60 {
+            1
+        } else if midi < 67 {
+            2
+        } else {
+            3
+        };
+        if self.choir_notes[pref].is_none() {
+            return pref;
+        }
+        if let Some(i) = self.choir_notes.iter().position(|n| n.is_none()) {
+            return i;
+        }
+        // Steal the oldest voice cleanly
+        self.choir_age.iter().enumerate().min_by_key(|(_, age)| **age).map_or(0, |(i, _)| i)
     }
 
     fn press(&mut self, midi: u8, velocity: f64) {
         self.presses = self.presses.wrapping_add(1);
+        let ens = EnsembleMode::from_u8(self.params.ensemble);
+        let sp = (self.params.ensemble_spread as f64).clamp(0.0, 1.0);
         match self.mode {
-            Mode::Sing => self.singer.note_on(&mut self.engine, midi, velocity),
+            Mode::Sing => match ens {
+                EnsembleMode::Solo => self.singer.note_on(&mut self.engine, midi, velocity),
+                EnsembleMode::Doubler => {
+                    let n_syl = self.singer.syllable_count();
+                    let cur = self.singer.cursor() % n_syl;
+                    let raw_syl = self.singer.syllable_at(cur);
+                    let resolved_syl = self.singer.resolved_syllable_at(cur);
+                    let next_melisma = self.singer.is_melisma_at((cur + 1) % n_syl);
+                    self.singer.note_on(&mut self.engine, midi, velocity);
+                    self.aux[0].singer.sing_explicit(&mut self.aux[0].engine, raw_syl, resolved_syl, next_melisma, midi, velocity, 0.014 * sp);
+                }
+                EnsembleMode::Choir4 => {
+                    let slot = self.pick_choir_slot(midi);
+                    if let Some((old_midi, _)) = self.choir_notes[slot].take()
+                        && old_midi != midi
+                    {
+                        if slot == 0 {
+                            self.singer.note_off(&mut self.engine, old_midi);
+                        } else {
+                            self.aux[slot - 1].singer.note_off(&mut self.aux[slot - 1].engine, old_midi);
+                        }
+                    }
+                    let any_held = self.choir_notes.iter().any(|n| n.is_some());
+                    let chord_win = (0.065 * self.engine.sample_rate) as u64;
+                    let in_chord = self.chord_started && any_held && self.samples_rendered.saturating_sub(self.chord_anchor_sample) <= chord_win;
+                    let n_syl = self.singer.syllable_count();
+                    let syl_idx = if in_chord {
+                        self.chord_syl_idx
+                    } else {
+                        let idx = self.singer.cursor() % n_syl;
+                        self.chord_syl_idx = idx;
+                        self.chord_anchor_sample = self.samples_rendered;
+                        self.chord_started = true;
+                        idx
+                    };
+                    let raw_syl = self.singer.syllable_at(syl_idx);
+                    let resolved_syl = self.singer.resolved_syllable_at(syl_idx);
+                    let next_melisma = self.singer.is_melisma_at((syl_idx + 1) % n_syl);
+                    if !in_chord && slot == 0 {
+                        self.singer.note_on(&mut self.engine, midi, velocity);
+                    } else {
+                        if !in_chord {
+                            let next = (syl_idx + 1) % n_syl;
+                            self.singer.set_cursor(next);
+                        }
+                        if slot == 0 {
+                            self.singer.sing_explicit(&mut self.engine, raw_syl, resolved_syl, next_melisma, midi, velocity, 0.0);
+                        } else {
+                            let stagger = 0.004 * (slot as f64) * sp;
+                            self.aux[slot - 1].singer.sing_explicit(&mut self.aux[slot - 1].engine, raw_syl, resolved_syl, next_melisma, midi, velocity, stagger);
+                        }
+                    }
+                    self.choir_clock = self.choir_clock.wrapping_add(1);
+                    self.choir_age[slot] = self.choir_clock;
+                    self.choir_notes[slot] = Some((midi, self.note_channel[midi as usize]));
+                    self.update_bend();
+                }
+            },
             Mode::Play => {
                 self.play_keys.retain(|&k| k != midi);
                 self.play_keys.push(midi);
-                self.engine.set_source(&SourcePatch::f0(midi_to_hz(midi as f64)));
+                let hz = midi_to_hz(midi as f64);
+                match ens {
+                    EnsembleMode::Solo => {
+                        self.engine.set_source(&SourcePatch::f0(hz));
+                    }
+                    EnsembleMode::Doubler => {
+                        self.engine.set_source(&SourcePatch::f0(hz));
+                        self.aux[0].engine.set_source(&SourcePatch::f0(hz));
+                    }
+                    EnsembleMode::Choir4 => {
+                        let slot = self.pick_choir_slot(midi);
+                        self.choir_clock = self.choir_clock.wrapping_add(1);
+                        self.choir_age[slot] = self.choir_clock;
+                        self.choir_notes[slot] = Some((midi, self.note_channel[midi as usize]));
+                        if slot == 0 {
+                            self.engine.set_source(&SourcePatch::f0(hz));
+                        } else {
+                            self.aux[slot - 1].engine.set_source(&SourcePatch::f0(hz));
+                        }
+                        self.update_bend();
+                    }
+                }
                 self.update_gate();
             }
             Mode::Speak => {
                 let semitones = (midi as f64 - SPEECH_ROOT).clamp(-SPEECH_RANGE, SPEECH_RANGE);
                 self.say_next(pow(2.0, semitones / 12.0));
+            }
+            Mode::Bestiary => {
+                self.play_keys.retain(|&k| k != midi);
+                self.play_keys.push(midi);
+                let pitch_hz = self.creature_pitch_param.map(|(_, lo, hi)| creature_key_hz(midi, lo, hi));
+                if let Some(call_idx) = self.creature_key_call {
+                    self.engine.play_call(call_idx, pitch_hz, Some((velocity / 96.0).clamp(0.35, 1.25)));
+                } else if let (Some((idx, _, _)), Some(hz)) = (self.creature_pitch_param, pitch_hz) {
+                    self.engine.set_creature_params(&[(idx, hz)]);
+                }
+                self.update_gate();
             }
             // by owner: see `beat_key`
             Mode::Beatbox => {}
@@ -909,16 +1360,53 @@ impl Core {
     }
 
     fn lift(&mut self, midi: u8) {
+        let ens = EnsembleMode::from_u8(self.params.ensemble);
         match self.mode {
-            Mode::Sing => self.singer.note_off(&mut self.engine, midi),
+            Mode::Sing => match ens {
+                EnsembleMode::Solo => self.singer.note_off(&mut self.engine, midi),
+                EnsembleMode::Doubler => {
+                    self.singer.note_off(&mut self.engine, midi);
+                    self.aux[0].singer.note_off(&mut self.aux[0].engine, midi);
+                }
+                EnsembleMode::Choir4 => {
+                    for slot in 0..4 {
+                        if self.choir_notes[slot].is_some_and(|(m, _)| m == midi) {
+                            self.choir_notes[slot] = None;
+                            if slot == 0 {
+                                self.singer.note_off(&mut self.engine, midi);
+                            } else {
+                                self.aux[slot - 1].singer.note_off(&mut self.aux[slot - 1].engine, midi);
+                            }
+                        }
+                    }
+                }
+            },
             // a line is a one-shot: it ends by itself, or when the next one cuts it
             Mode::Speak => {}
             Mode::Beatbox => {}
+            Mode::Bestiary => {
+                self.play_keys.retain(|&k| k != midi);
+                if self.creature_key_call.is_none()
+                    && let (Some(&last), Some((idx, lo, hi))) = (self.play_keys.last(), self.creature_pitch_param)
+                {
+                    self.engine.set_creature_params(&[(idx, creature_key_hz(last, lo, hi))]);
+                }
+                self.update_gate();
+            }
             Mode::Play => {
                 self.play_keys.retain(|&k| k != midi);
-                // fall back to the most recent note still held (legato)
-                if let Some(&last) = self.play_keys.last() {
-                    self.engine.set_source(&SourcePatch::f0(midi_to_hz(last as f64)));
+                if ens == EnsembleMode::Choir4 {
+                    for slot in 0..4 {
+                        if self.choir_notes[slot].is_some_and(|(m, _)| m == midi) {
+                            self.choir_notes[slot] = None;
+                        }
+                    }
+                } else if let Some(&last) = self.play_keys.last() {
+                    let hz = midi_to_hz(last as f64);
+                    self.engine.set_source(&SourcePatch::f0(hz));
+                    if ens == EnsembleMode::Doubler {
+                        self.aux[0].engine.set_source(&SourcePatch::f0(hz));
+                    }
                 }
                 self.update_gate();
             }
@@ -928,11 +1416,20 @@ impl Core {
     /// Stop everything the keys are doing.
     fn stop_notes(&mut self) {
         self.singer.stop_all(&mut self.engine);
+        for av in &mut self.aux {
+            av.singer.stop_all(&mut av.engine);
+            av.engine.stop_speech();
+        }
+        self.choir_notes = [None; 4];
+        self.chord_started = false;
         self.play_keys.clear();
         self.host_keys = 0;
         self.ui_keys = 0;
         if self.mode == Mode::Speak {
             self.stop_speaking();
+        }
+        if self.mode == Mode::Bestiary {
+            self.engine.stop_call();
         }
         if self.mode == Mode::Beatbox {
             self.hums.clear();
@@ -1053,13 +1550,19 @@ impl Core {
         }
         self.key_bend = key_bend;
         self.update_bend();
-        let t0 = self.engine.schedule(&self.speech[self.speech_cursor], SPEECH_LEAD, true);
-        self.mark_spoken(self.speech_cursor as i32, self.speech_generation, t0);
-        self.speech_cursor = (self.speech_cursor + 1) % self.speech.len();
+        let idx = self.speech_cursor;
+        let t0 = self.engine.schedule(&self.speech[idx], SPEECH_LEAD, true);
+        if EnsembleMode::from_u8(self.params.ensemble) == EnsembleMode::Doubler {
+            let stagger = 0.014 * (self.params.ensemble_spread as f64).clamp(0.0, 1.0);
+            self.aux[0].engine.schedule(&self.speech[idx], SPEECH_LEAD + stagger, true);
+        }
+        self.mark_spoken(idx as i32, self.speech_generation, t0);
+        self.speech_cursor = (idx + 1) % self.speech.len();
     }
 
     fn stop_speaking(&mut self) {
         self.engine.stop_speech();
+        self.aux[0].engine.stop_speech();
         if self.spoken_line != NOT_SPEAKING {
             self.mark_spoken(NOT_SPEAKING, 0, 0.0);
         }
@@ -1098,6 +1601,46 @@ impl Core {
             self.singer.body = body;
             p.retired_voice = Some(voice);
         }
+        if let Some((mut dvoice, body)) = p.doubler_voice.take() {
+            self.aux[0].engine.install_voice(&mut dvoice, body);
+            self.aux[0].engine.set_auxiliary(true);
+            self.aux[0].engine.reseed(0xD00B_1E01);
+            self.aux[0].singer.body = body;
+            p.retired_doubler_voice = Some(dvoice);
+        }
+        if let Some(next_creature) = p.creature.take() {
+            self.stop_notes();
+            match next_creature {
+                Some(bundle) => {
+                    self.creature_pitch_param = bundle.pitch_param;
+                    p.retired_ctele = Some(std::mem::replace(&mut self.ctele, bundle.tele_core));
+                    p.retired_creature = self.engine.install_creature(Some(bundle.voice));
+                }
+                None => {
+                    self.creature_pitch_param = None;
+                    p.retired_creature = self.engine.install_creature(None);
+                }
+            }
+        }
+        if p.has_creature_params {
+            p.has_creature_params = false;
+            for (idx, val) in p.creature_params.iter_mut().enumerate() {
+                if let Some(v) = val.take() {
+                    self.engine.set_creature_params(&[(idx, v)]);
+                }
+            }
+        }
+        if let Some((call_idx, pitch, amp)) = p.creature_call.take() {
+            self.engine.play_call(call_idx, pitch, Some(amp));
+        }
+        if std::mem::take(&mut p.stop_call) {
+            self.engine.stop_call();
+        }
+        if let Some(kc) = p.creature_key_call.take() {
+            self.creature_key_call = kc;
+            self.play_keys.clear();
+            self.update_gate();
+        }
         if let Some(syllables) = p.syllables.take() {
             p.retired_syllables = Some(self.singer.set_syllables(syllables));
             self.start_syllable = 0;
@@ -1126,10 +1669,16 @@ impl Core {
         }
         if p.source != SourcePatch::default() {
             self.engine.set_source(&p.source);
+            for av in &mut self.aux {
+                av.engine.set_source(&p.source);
+            }
             p.source = SourcePatch::default();
         }
         if !p.artic.is_empty() || p.tip_free.is_some() {
             self.engine.set_artic(&p.artic, p.tip_free);
+            for av in &mut self.aux {
+                av.engine.set_artic(&p.artic, p.tip_free);
+            }
             p.artic = ArticPatch::default();
             p.tip_free = None;
         }
@@ -1251,10 +1800,25 @@ impl Core {
         self.host_playing = transport.playing;
         self.intake(shared);
         if *params != self.params {
+            let prev_ens = self.params.ensemble;
             self.params = *params;
+            if prev_ens != params.ensemble {
+                for av in &mut self.aux {
+                    av.singer.stop_all(&mut av.engine);
+                    av.engine.stop_speech();
+                    av.engine.set_gate(0.0);
+                }
+                self.choir_notes = [None; 4];
+                self.chord_started = false;
+                self.update_gate();
+            }
             self.apply_params();
         }
-        self.singer.lookahead = if self.mode == Mode::Sing && self.params.sing_pdc && self.host_playing { SING_LATENCY } else { 0.0 };
+        let look = if self.mode == Mode::Sing && self.params.sing_pdc && self.host_playing { SING_LATENCY } else { 0.0 };
+        self.singer.lookahead = look;
+        for av in &mut self.aux {
+            av.singer.lookahead = look;
+        }
         self.follow_transport(transport, shared);
     }
 
@@ -1324,9 +1888,57 @@ impl Core {
     }
 
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_with_carrier(out, None);
+    }
+
+    /// Render mono output (with optional external talkbox carrier). If `ensemble > 0`, mixes the
+    /// stereo ensemble down to mono so mono hosts and unit tests work identically.
+    pub fn render_with_carrier(&mut self, out: &mut [f32], carrier: Option<&[f32]>) {
+        let ens = EnsembleMode::from_u8(self.params.ensemble);
+        if ens == EnsembleMode::Solo || self.mode == Mode::Bestiary {
+            self.render_primary_raw(out, carrier);
+            if (self.mode == Mode::Beatbox && self.mic_on) || self.params.studio_mic {
+                self.close_mic.process(out);
+            }
+            return;
+        }
+        let mut pos = 0;
+        let mut right_chunk = [0.0f32; 512];
+        while pos < out.len() {
+            let n = (out.len() - pos).min(512);
+            let sub_c = carrier.map(|c| &c[pos.min(c.len())..(pos + n).min(c.len())]);
+            self.render_stereo_chunk(&mut out[pos..pos + n], &mut right_chunk[..n], sub_c);
+            for i in 0..n {
+                out[pos + i] = 0.5 * (out[pos + i] + right_chunk[i]);
+            }
+            pos += n;
+        }
+    }
+
+    /// Render true stereo L/R output (for `Doubler` and `SATB Choir` modes, or mono copied to L/R in `Solo`).
+    pub fn render_stereo_with_carrier(&mut self, left: &mut [f32], right: &mut [f32], carrier: Option<&[f32]>) {
+        let total = left.len().min(right.len());
+        let ens = EnsembleMode::from_u8(self.params.ensemble);
+        if ens == EnsembleMode::Solo || self.mode == Mode::Bestiary {
+            self.render_with_carrier(&mut left[..total], carrier);
+            right[..total].copy_from_slice(&left[..total]);
+            return;
+        }
+        let mut pos = 0;
+        while pos < total {
+            let n = (total - pos).min(512);
+            let sub_c = carrier.map(|c| &c[pos.min(c.len())..(pos + n).min(c.len())]);
+            self.render_stereo_chunk(&mut left[pos..pos + n], &mut right[pos..pos + n], sub_c);
+            pos += n;
+        }
+    }
+
+    fn render_primary_raw(&mut self, out: &mut [f32], carrier: Option<&[f32]>) {
+        self.samples_rendered = self.samples_rendered.wrapping_add(out.len() as u64);
         for left in &mut self.slide_landing {
             *left = left.saturating_sub(out.len());
         }
+        let mut offset = 0usize;
         let mut rest = &mut *out;
         while self.expr_moving && !rest.is_empty() {
             if self.expr_left == 0 {
@@ -1335,13 +1947,65 @@ impl Core {
             }
             let n = self.expr_left.min(rest.len());
             let (now, later) = std::mem::take(&mut rest).split_at_mut(n);
-            self.engine.render(now);
+            let sub_c = carrier.map(|c| &c[offset.min(c.len())..(offset + n).min(c.len())]);
+            self.engine.render_with_carrier(now, sub_c);
+            offset += n;
             self.expr_left -= n;
             rest = later;
         }
-        self.engine.render(rest);
+        let rem_c = carrier.map(|c| &c[offset.min(c.len())..c.len().min(offset + rest.len())]);
+        self.engine.render_with_carrier(rest, rem_c);
+    }
+
+    fn render_stereo_chunk(&mut self, left: &mut [f32], right: &mut [f32], carrier: Option<&[f32]>) {
+        let n = left.len();
+        self.render_primary_raw(left, carrier);
+        let ens = EnsembleMode::from_u8(self.params.ensemble);
+        let sp = (self.params.ensemble_spread as f64).clamp(0.0, 1.0) as f32;
+        if ens == EnsembleMode::Doubler {
+            let av = &mut self.aux[0];
+            av.engine.render_with_carrier(&mut av.scratch[..n], carrier);
+            // Pan Voice 0 left-of-center and Voice 1 right-of-center (`spread = 0` -> center unison, `1` -> wide studio double)
+            let p = 0.72 * sp;
+            let g_main_l = 0.55 + 0.25 * p;
+            let g_main_r = 0.55 - 0.25 * p;
+            let g_aux_l = 0.55 - 0.25 * p;
+            let g_aux_r = 0.55 + 0.25 * p;
+            for i in 0..n {
+                let m0 = left[i];
+                let m1 = av.scratch[i];
+                left[i] = g_main_l * m0 + g_aux_l * m1;
+                right[i] = g_main_r * m0 + g_aux_r * m1;
+            }
+        } else {
+            // 4-Voice SATB Choir: pan Bass (-0.65), Tenor (-0.22), Alto (+0.22), Soprano (+0.65)
+            let pans: [f32; 4] = [-0.65 * sp, -0.22 * sp, 0.22 * sp, 0.65 * sp];
+            let gain = 0.58f32;
+            let (p0_l, p0_r) = (0.5 * (1.0 - pans[0]) * gain, 0.5 * (1.0 + pans[0]) * gain);
+            for i in 0..n {
+                let v0 = left[i];
+                left[i] = v0 * p0_l;
+                right[i] = v0 * p0_r;
+            }
+            for k in 0..3 {
+                let av = &mut self.aux[k];
+                if !av.is_active() && self.choir_notes[k + 1].is_none() {
+                    continue;
+                }
+                av.engine.render_with_carrier(&mut av.scratch[..n], carrier);
+                let pk = pans[k + 1];
+                let gl = 0.5 * (1.0 - pk) * gain;
+                let gr = 0.5 * (1.0 + pk) * gain;
+                for i in 0..n {
+                    let s = av.scratch[i];
+                    left[i] += s * gl;
+                    right[i] += s * gr;
+                }
+            }
+        }
         if (self.mode == Mode::Beatbox && self.mic_on) || self.params.studio_mic {
-            self.close_mic.process(out);
+            self.close_mic.process(left);
+            self.close_mic_r.process(right);
         }
     }
 
@@ -1350,8 +2014,8 @@ impl Core {
         shared.cursor.store(self.singer.cursor() as i32, Ordering::Relaxed);
         shared.sung.store(self.singer.sung().map_or(-1, |i| i as i32), Ordering::Relaxed);
         let note = match self.mode {
-            Mode::Sing => self.singer.sounding_note().map_or(-1, |m| m as i32),
-            Mode::Play => self.play_keys.last().map_or(-1, |m| *m as i32),
+            Mode::Sing => self.singer.sounding_note().or_else(|| self.choir_notes.iter().flatten().map(|(m, _)| *m).next()).map_or(-1, |m| m as i32),
+            Mode::Play | Mode::Bestiary => self.play_keys.last().map_or(-1, |m| *m as i32),
             Mode::Speak | Mode::Beatbox => -1,
         };
         shared.note.store(note, Ordering::Relaxed);
@@ -1375,6 +2039,15 @@ impl Core {
             return;
         }
         self.tele_due = self.tele_every;
+        if self.mode == Mode::Bestiary && self.engine.creature_telemetry(&mut self.ctele) {
+            if let Ok(mut ct) = shared.ctelemetry.try_lock()
+                && ct.0.tubes.len() == self.ctele.tubes.len()
+            {
+                std::mem::swap(&mut ct.0, &mut self.ctele);
+                ct.1 = true;
+            }
+            return;
+        }
         self.engine.telemetry(&mut self.tele);
         self.tele.write_flat(&mut self.block, &mut self.labels);
         if let Ok(mut frame) = shared.telemetry.try_lock() {
@@ -1397,5 +2070,9 @@ impl Core {
         self.singer.set_cursor(self.start_syllable);
         self.speech_cursor = self.speech_start;
         self.transport = Transport::default();
+    }
+
+    pub fn aux_singer(&self, idx: usize) -> &Singer {
+        &self.aux[idx].singer
     }
 }

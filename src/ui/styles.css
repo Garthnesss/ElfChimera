@@ -2909,3 +2909,33 @@ html.in-browser .resize-grip {
 .in-plugin .ipa-chart .ipa-empty {
   height: 18px;
 }
+
+/* ---------- Bestiary in the plugin: fit all four creatures, call bar, spectrogram, airway, controls
+   and keys into 1120 x 800 without vertical or horizontal scroll */
+.in-plugin .right-bestiary .act-row {
+  gap: 6px;
+}
+.in-plugin .act-call {
+  min-height: 30px;
+  padding: 4px 7px 4px 6px;
+  gap: 5px;
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+.in-plugin .right-bestiary .act-row .chip {
+  flex: none;
+  padding: 4px 8px;
+}
+.in-plugin .right-bestiary {
+  grid-template-rows: auto minmax(104px, 1fr) minmax(84px, 1fr) auto auto;
+}
+.in-plugin .s-gallery .screen-body {
+  min-height: 104px;
+}
+.in-plugin .right-bestiary .s-wf .screen-body,
+.in-plugin .right-bestiary .s-airway .screen-body {
+  min-height: 74px;
+}
+.in-plugin .s-gallery .specimen {
+  padding: 4px;
+}

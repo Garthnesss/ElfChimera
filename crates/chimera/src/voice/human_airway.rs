@@ -40,6 +40,8 @@ pub enum ResonanceTuning {
     Off = 0,
     /// Mermelstein (1973) / Maeda (1990) jaw-coupled tongue carriage + Sundberg (1975) high-note F1≥f0 tuning.
     Sundberg75 = 1,
+    /// Saltzman & Munhall (1989) Haskins Task-Dynamics constriction synergy + Rothenberg (1968) active voiced-stop cavity expansion.
+    Haskins89 = 2,
 }
 
 impl ResonanceTuning {
@@ -47,6 +49,7 @@ impl ResonanceTuning {
     pub fn from_u8(v: u8) -> Self {
         match v {
             1 => ResonanceTuning::Sundberg75,
+            2 => ResonanceTuning::Haskins89,
             _ => ResonanceTuning::Off,
         }
     }
@@ -292,7 +295,7 @@ impl HumanAirway {
         let shadle = fric == FricativeModel::Shadle85;
         self.net.sublingual_active = shadle;
         self.tract.incisor_baffle = shadle;
-        self.tract.jaw_tongue_coupling = res == ResonanceTuning::Sundberg75;
+        self.tract.jaw_tongue_coupling = res != ResonanceTuning::Off;
         if !shadle {
             self.sublingual_area = 0.0;
             let zeros = [0.0; 2];

@@ -127,13 +127,13 @@ export interface VoiceSource {
   voiced: boolean;
   /** 0 dark … 1 bright (default 0.25: as tension sets it) */
   brightness: number;
-  /** 0 Stock raised-cosine, 1 Fant LF '85, 2 Two-Mass '72/'95 */
+  /** 0 Stock raised-cosine, 1 Fant LF '85, 2 Two-Mass '72/'95, 3 Syrinx '01, 4 Brass Reed '65 */
   glottisModel: number;
   /** 0 Stock frozen 700 Hz viscous, 1 Kirchhoff–Sondhi '87 √ω viscous + wall thermal */
   lossModel: number;
   /** 0 Stock 1-pole, 1 Shadle '85 sublingual cavity + incisor baffle + 4-pole jet */
   fricativeModel: number;
-  /** 0 Off, 1 Sundberg '75 / Maeda '90 jaw-coupled tongue + high-note F1≥f0 opening */
+  /** 0 Off, 1 Sundberg '75 jaw-tongue + F1≥f0, 2 Haskins '89 Task-Dynamics + Rothenberg voiced-stop expansion */
   resonanceTuning: number;
   /** Decoupled vocal-tract length multiplier (0.65 Elf … 1.0 stock … 1.55 Giant) */
   tractScale: number;
@@ -145,6 +145,10 @@ export interface VoiceSource {
   growl: number;
   /** Throat/cheek wall contact-mic sub-fundamental blend 0..1 */
   throatMic: number;
+  /** Second-bronchus harmony interval in semitones (-12..+12) for Syrinx hybrid glottis */
+  syrinxInterval: number;
+  /** 1973 Heil Talk Box carrier mix (0..1; external sidechain in DAW or internal PolyBLEP sawtooth) */
+  talkbox: number;
 }
 
 export interface VoiceTelemetry {

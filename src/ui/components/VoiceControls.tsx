@@ -12,10 +12,14 @@ const pct = (v: number) => ({ value: String(Math.round(v * 100)), unit: "%" });
 const cm = (v: number) => ({ value: v.toFixed(1), unit: "cm" });
 const signedCm = (v: number) => ({ value: `${v >= 0 ? "+" : ""}${v.toFixed(1)}`, unit: "cm" });
 
+const signedSt = (v: number) => ({ value: `${Math.round(v) > 0 ? "+" : ""}${Math.round(v)}`, unit: "st" });
+
 const GLOTTIS_FMT: { value: string; unit: string }[] = [
   { value: "COS", unit: "Stock" },
   { value: "LF", unit: "Fant 85" },
   { value: "2M", unit: "Mass 72" },
+  { value: "SYR", unit: "Bird 01" },
+  { value: "REED", unit: "Brass 65" },
 ];
 const LOSS_FMT: { value: string; unit: string }[] = [
   { value: "FIX", unit: "Stock" },
@@ -28,6 +32,7 @@ const FRIC_FMT: { value: string; unit: string }[] = [
 const RES_FMT: { value: string; unit: string }[] = [
   { value: "OFF", unit: "Stock" },
   { value: "S75", unit: "Sundbg" },
+  { value: "H89", unit: "Haskns" },
 ];
 
 const pickFmt = (table: { value: string; unit: string }[]) => (v: number) => table[Math.min(table.length - 1, Math.max(0, Math.round(v)))];
@@ -37,10 +42,10 @@ export function physicsEncoderPage(s: VoiceSource, setSource: (v: Partial<VoiceS
   return {
     name: "Physics",
     encoders: [
-      { label: "Glottis", value: s.glottisModel, min: 0, max: 2, step: 1, onChange: (v) => setSource({ glottisModel: Math.round(v) }), format: pickFmt(GLOTTIS_FMT) },
+      { label: "Glottis", value: s.glottisModel, min: 0, max: 4, step: 1, onChange: (v) => setSource({ glottisModel: Math.round(v) }), format: pickFmt(GLOTTIS_FMT) },
       { label: "Wall loss", value: s.lossModel, min: 0, max: 1, step: 1, onChange: (v) => setSource({ lossModel: Math.round(v) }), format: pickFmt(LOSS_FMT) },
       { label: "Fricative", value: s.fricativeModel, min: 0, max: 1, step: 1, onChange: (v) => setSource({ fricativeModel: Math.round(v) }), format: pickFmt(FRIC_FMT) },
-      { label: "Resonance", value: s.resonanceTuning, min: 0, max: 1, step: 1, onChange: (v) => setSource({ resonanceTuning: Math.round(v) }), format: pickFmt(RES_FMT) },
+      { label: "Resonance", value: s.resonanceTuning, min: 0, max: 2, step: 1, onChange: (v) => setSource({ resonanceTuning: Math.round(v) }), format: pickFmt(RES_FMT) },
     ],
   };
 }
@@ -76,10 +81,10 @@ export function VoiceControls() {
     {
       name: "Morph",
       encoders: [
-        { label: "Glide", value: s.glide, min: 0.005, max: 0.6, log: true, onChange: (v) => setSource({ glide: v }), format: (v) => ({ value: (v * 1000).toFixed(0), unit: "ms" }) },
         { label: "Tract", value: s.tractScale, min: 0.65, max: 1.55, onChange: (v) => setSource({ tractScale: v }), format: pct },
         { label: "Pharynx", value: s.pharynxWarp, min: 0.65, max: 1.45, onChange: (v) => setSource({ pharynxWarp: v }), format: pct },
         { label: "Belt", value: s.belt, min: 0, max: 1, onChange: (v) => setSource({ belt: v }), format: pct },
+        { label: "Talkbox", value: s.talkbox, min: 0, max: 1, onChange: (v) => setSource({ talkbox: v }), format: pct },
       ],
     },
     {
@@ -106,7 +111,7 @@ export function VoiceControls() {
         { label: "Soft palate", value: a.velum, min: -0.25, max: 1.2, onChange: (v) => setArtic({ velum: v }), format: (v) => (v <= 0 ? { value: "Shut", unit: "" } : { value: v.toFixed(2), unit: "cm²" }) },
         { label: "Larynx", value: a.larynx, min: -1.5, max: 1.5, onChange: (v) => setArtic({ larynx: v }), format: signedCm },
         { label: "Twang", value: a.epilarynx, min: 0, max: 1, onChange: (v) => setArtic({ epilarynx: v }), format: pct },
-        { label: "False folds", value: a.ventricular, min: 0, max: 1, onChange: (v) => setArtic({ ventricular: v }), format: pct },
+        { label: "Harmony", value: s.syrinxInterval, min: -12, max: 12, step: 1, onChange: (v) => setSource({ syrinxInterval: Math.round(v) }), format: signedSt },
       ],
     },
     physicsEncoderPage(s, setSource),

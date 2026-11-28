@@ -38,13 +38,14 @@ Current product & acoustic direction lives in `PROJECT_TRUTH.md` and `ARCHITECTU
 - [x] **UI & Host Automation (`Morph` & `Studio` Encoder Pages)**:
   - Exposed all Wave A controls as DAW-automatable parameters in `ChimeraParams` and on dedicated `Morph` / `Studio` / `Tone` / `Tongue` encoder pages in `Play` and `Sing` modes with zero layout regressions at `1120x800`.
 
-## Milestone 3 — Wave B: Multi-Throat Polyphony, Physical Talkbox & Bestiary Hybrids
-- [ ] **Multi-Throat Stereo Doubler & 4-Voice SATB Choir**:
-  - Dual-airway physical double-tracker (independent L/R throats with distinct drift seeds, micro-staggered consonant timing, and ±3% tract offset — zero comb filtering).
-  - 4-voice polyphonic SATB choir allocator (`Bass`, `Tenor`, `Alto`, `Soprano` bodies driven from chords or MPE channels).
-- [ ] **Sidechain Physical Talkbox (1973 Heil Talk Box in FDTD)**:
-  - Optional sidechain audio input layout injecting external Ableton synths/guitars/drums into the glottal port of the articulating 3D vocal tract.
-- [ ] **Bestiary in DAW & Syrinx-in-Human-Throat ("True Chimera")**:
-  - Expose `Bestiary` mode inside the DAW plugin and mount the dual-voice avian syrinx (`syrinx.rs`) or creature valves (`valves.rs`) as hybrid excitation sources inside the human vocal tract.
-- [ ] **Haskins Task-Dynamics & Active Obstruent Expansion**:
-  - Optional Tract-Variable Jacobian solver (`Saltzman & Munhall 1989`) + active voiced-stop pharyngeal expansion (`Rothenberg 1968`).
+## Milestone 3 — Wave B: Multi-Throat Polyphony, Physical Talkbox & Bestiary Hybrids (DONE 2026-11-28)
+- [x] **Multi-Throat Stereo Doubler & 4-Voice SATB Choir (`ensemble`, `ensemble_spread`)**:
+  - Dual-airway physical double-tracker (`Doubler`: independent L/R throats with reseeded jitter/shimmer/drift/turbulence, micro-staggered consonant timing, and ±3.2% tract/pharynx offset — zero comb filtering).
+  - 4-voice polyphonic SATB choir allocator (`SATB Choir`: `Bass`, `Tenor`, `Alto`, `Soprano` throats driven from chords or MPE channels, with chord-aware lyric syllable sharing so simultaneous chord notes sing the same word in 4-part harmony).
+- [x] **Sidechain Physical Talkbox — 1973 Heil Talk Box in FDTD (`talkbox`)**:
+  - Stereo `"Talkbox Sidechain"` auxiliary audio input bus in `ElfChimera.{clap,vst3,component}` injecting external Ableton synths/guitars/drums through a phenolic horn driver into the oropharyngeal FDTD node of the articulating 3D vocal tract, with automatic band-limited PolyBLEP sawtooth fallback when unrouted.
+- [x] **Bestiary in DAW & Syrinx / Brass-Reed Hybrids ("True Chimera")**:
+  - Full zero-allocation `Bestiary` mode (`Songbird`, `Seal`, `Alligator`, `Elephant`) unlocked inside the DAW plugin with live `/ctele` creature airway telemetry, call triggers, and MIDI key pitch/call mapping.
+  - Mounted Gardner–Mindlin dual-bronchus avian syrinx (`GlottisModel::Syrinx` + `syrinx_interval` `-12..+12 st` two-voice harmony) and Backus/Fletcher outward-striking brass/elephant embouchure (`GlottisModel::BrassReed`) inside the articulating human vocal tract.
+- [x] **Haskins Task-Dynamics & Active Obstruent Expansion (`ResonanceTuning::Haskins89`)**:
+  - Saltzman & Munhall (1989) inter-articulator jaw/lip & jaw/tongue constriction compensation + Rothenberg (1968) active tongue-root advancement and larynx lowering to sustain voiced-stop voice bars (`/b, d, g/`).

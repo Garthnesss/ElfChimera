@@ -113,7 +113,19 @@ pub struct ChimeraParams {
     /// throat/cheek wall contact-mic sub-fundamental blend
     #[id = "throat_mic"]
     pub throat_mic: FloatParam,
-    /// pre-beat consonant lookahead (140 ms PDC) in Sing mode
+    /// second-bronchus harmony interval (-12..+12 st) for Syrinx hybrid glottis
+    #[id = "syrinx_interval"]
+    pub syrinx_interval: FloatParam,
+    /// 1973 Heil Talk Box carrier mix (external sidechain audio or internal PolyBLEP sawtooth)
+    #[id = "talkbox"]
+    pub talkbox: FloatParam,
+    /// multi-throat ensemble: 0 Solo, 1 Doubler, 2 SATB Choir
+    #[id = "ensemble"]
+    pub ensemble: FloatParam,
+    /// stereo/anatomical detune & timing spread across ensemble throats
+    #[id = "ensemble_spread"]
+    pub ensemble_spread: FloatParam,
+    /// pre-beat consonant lookahead (180 ms PDC) in Sing mode
     #[id = "sing_pdc"]
     pub sing_pdc: FloatParam,
     /// global close-mic proximity EQ + compressor across all modes
@@ -171,15 +183,19 @@ impl Default for ChimeraParams {
             fry: percent("Fry", s.fry),
             glide: FloatParam::new("Glide", s.glide as f32, FloatRange::Skewed { min: 0.005, max: 0.6, factor: FloatRange::skew_factor(-2.0) }).with_unit(" ms").with_value_to_string(Arc::new(|v| format!("{:.0}", v * 1000.0))).with_string_to_value(Arc::new(|t| t.trim().trim_end_matches("ms").trim().parse::<f32>().ok().map(|v| v / 1000.0))),
             ring: percent("Ring", 0.0),
-            glottis_model: choice("Glottis Model", s.glottis_model, &["Stock", "Fant LF '85", "Two-Mass '72"]),
+            glottis_model: choice("Glottis Model", s.glottis_model, &["Stock", "Fant LF '85", "Two-Mass '72", "Syrinx '01", "Brass Reed '65"]),
             loss_model: choice("Wall Loss", s.loss_model, &["Stock", "Kirchhoff '87"]),
             fricative_model: choice("Fricative Model", s.fricative_model, &["Stock", "Shadle '85"]),
-            res_tuning: choice("Resonance Tuning", s.resonance_tuning, &["Off", "Sundberg '75"]),
+            res_tuning: choice("Resonance Tuning", s.resonance_tuning, &["Off", "Sundberg '75", "Haskins '89"]),
             tract_scale: FloatParam::new("Tract Scale", s.tract_scale as f32, FloatRange::Linear { min: 0.65, max: 1.55 }).with_unit(" %").with_value_to_string(formatters::v2s_f32_percentage(0)).with_string_to_value(formatters::s2v_f32_percentage()),
             pharynx_warp: FloatParam::new("Pharynx Warp", s.pharynx_warp as f32, FloatRange::Linear { min: 0.65, max: 1.45 }).with_unit(" %").with_value_to_string(formatters::v2s_f32_percentage(0)).with_string_to_value(formatters::s2v_f32_percentage()),
             belt: percent("Belt", s.belt),
             growl: percent("Growl", s.growl),
             throat_mic: percent("Throat Mic", s.throat_mic),
+            syrinx_interval: FloatParam::new("Syrinx Harmony", s.syrinx_interval as f32, FloatRange::Linear { min: -12.0, max: 12.0 }).with_step_size(0.1).with_unit(" st"),
+            talkbox: percent("Talkbox", s.talkbox),
+            ensemble: choice("Ensemble", 0, &["Solo", "Doubler", "SATB Choir"]),
+            ensemble_spread: percent("Ensemble Spread", 0.45),
             sing_pdc: choice("Sing On-Beat PDC", 0, &["Live", "On-Beat 180ms"]),
             studio_mic: choice("Studio Mic FX", 0, &["Off", "On"]),
             stereo_width: percent("Stereo Width", 0.0),
@@ -204,15 +220,19 @@ impl ChimeraParams {
             fry: self.fry.value(),
             glide: self.glide.value(),
             ring: self.ring.value(),
-            glottis_model: self.glottis_model.value().round().clamp(0.0, 2.0) as u8,
+            glottis_model: self.glottis_model.value().round().clamp(0.0, 4.0) as u8,
             loss_model: self.loss_model.value().round().clamp(0.0, 1.0) as u8,
             fricative_model: self.fricative_model.value().round().clamp(0.0, 1.0) as u8,
-            resonance_tuning: self.res_tuning.value().round().clamp(0.0, 1.0) as u8,
+            resonance_tuning: self.res_tuning.value().round().clamp(0.0, 2.0) as u8,
             tract_scale: self.tract_scale.value(),
             pharynx_warp: self.pharynx_warp.value(),
             belt: self.belt.value(),
             growl: self.growl.value(),
             throat_mic: self.throat_mic.value(),
+            syrinx_interval: self.syrinx_interval.value(),
+            talkbox: self.talkbox.value(),
+            ensemble: self.ensemble.value().round().clamp(0.0, 2.0) as u8,
+            ensemble_spread: self.ensemble_spread.value(),
             sing_pdc: self.sing_pdc.value() > 0.5,
             studio_mic: self.studio_mic.value() > 0.5,
             restart: self.restart.value(),
@@ -227,12 +247,15 @@ pub struct Chimera {
     /// None until active, and below [`MIN_SAMPLE_RATE`]
     core: Option<Core>,
     mono: Vec<f32>,
+    left: Vec<f32>,
+    right: Vec<f32>,
+    sidechain: Vec<f32>,
     stereo: StereoBaffle,
 }
 
 impl Default for Chimera {
     fn default() -> Self {
-        Self { params: Arc::new(ChimeraParams::default()), shared: Arc::new(Shared::default()), core: None, mono: Vec::new(), stereo: StereoBaffle::default() }
+        Self { params: Arc::new(ChimeraParams::default()), shared: Arc::new(Shared::default()), core: None, mono: Vec::new(), left: Vec::new(), right: Vec::new(), sidechain: Vec::new(), stereo: StereoBaffle::default() }
     }
 }
 
@@ -258,6 +281,20 @@ impl Plugin for Chimera {
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
+        AudioIOLayout {
+            main_input_channels: None,
+            main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(2)],
+            names: PortNames { aux_inputs: &["Talkbox Sidechain"], ..PortNames::const_default() },
+            ..AudioIOLayout::const_default()
+        },
+        AudioIOLayout {
+            main_input_channels: None,
+            main_output_channels: NonZeroU32::new(2),
+            aux_input_ports: &[new_nonzero_u32(1)],
+            names: PortNames { aux_inputs: &["Talkbox Sidechain"], ..PortNames::const_default() },
+            ..AudioIOLayout::const_default()
+        },
         AudioIOLayout { main_input_channels: None, main_output_channels: NonZeroU32::new(2), ..AudioIOLayout::const_default() },
         AudioIOLayout { main_input_channels: None, main_output_channels: NonZeroU32::new(1), ..AudioIOLayout::const_default() },
     ];
@@ -289,7 +326,11 @@ impl Plugin for Chimera {
             Some(core) => context.set_latency_samples(core.latency_samples()),
             None => nih_error!("ElfChimera needs a sample rate of at least {MIN_SAMPLE_RATE} Hz; it stays silent"),
         }
-        self.mono = vec![0.0; config.max_buffer_size as usize];
+        let max_n = config.max_buffer_size as usize;
+        self.mono = vec![0.0; max_n];
+        self.left = vec![0.0; max_n];
+        self.right = vec![0.0; max_n];
+        self.sidechain = vec![0.0; max_n];
         self.stereo = StereoBaffle::new(fs);
         true
     }
@@ -301,7 +342,7 @@ impl Plugin for Chimera {
         self.stereo.reset();
     }
 
-    fn process(&mut self, buffer: &mut Buffer, _aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
+    fn process(&mut self, buffer: &mut Buffer, aux: &mut AuxiliaryBuffers, context: &mut impl ProcessContext<Self>) -> ProcessStatus {
         let started = Instant::now();
         let n = buffer.samples();
         let out = buffer.as_slice();
@@ -313,20 +354,49 @@ impl Plugin for Chimera {
             return ProcessStatus::KeepAlive;
         };
         let mono = &mut self.mono[..n];
+        let left = &mut self.left[..n];
+        let right = &mut self.right[..n];
+        let has_sc = if let Some(sc_buf) = aux.inputs.first_mut() {
+            let sc_n = sc_buf.samples().min(n);
+            let sc_slices = sc_buf.as_slice();
+            if sc_slices.len() >= 2 {
+                for i in 0..sc_n {
+                    self.sidechain[i] = 0.5 * (sc_slices[0][i] + sc_slices[1][i]);
+                }
+                self.sidechain[sc_n..n].fill(0.0);
+                true
+            } else if sc_slices.len() == 1 {
+                self.sidechain[..sc_n].copy_from_slice(&sc_slices[0][..sc_n]);
+                self.sidechain[sc_n..n].fill(0.0);
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        let sc_opt: Option<&[f32]> = has_sc.then_some(&self.sidechain[..n]);
+        let voice = params.voice();
+        let stereo_ensemble = voice.ensemble > 0;
 
         let ok = catch_unwind(AssertUnwindSafe(|| {
             let t = context.transport();
             let beats = t.pos_beats();
             let transport = Transport { playing: t.playing, position: beats.or_else(|| t.pos_samples().map(|s| s as f64)), beats, tempo: t.tempo, samples: n };
-            core.begin_block(&params.voice(), transport, &shared);
-            // Beatbox has latency and the other modes don't: nih-plug tells the host if this changed
+            core.begin_block(&voice, transport, &shared);
+            // Beatbox and Sing pre-beat PDC report latency: nih-plug tells the host if this changed
             context.set_latency_samples(core.latency_samples());
             // split the block at each event, so notes start on their sample
             let mut at = 0;
             while let Some(ev) = context.next_event() {
                 let t = (ev.timing() as usize).min(n);
                 if t > at {
-                    core.render(&mut mono[at..t]);
+                    let sub_sc = sc_opt.map(|s| &s[at..t]);
+                    if stereo_ensemble {
+                        core.render_stereo_with_carrier(&mut left[at..t], &mut right[at..t], sub_sc);
+                    } else {
+                        core.render_with_carrier(&mut mono[at..t], sub_sc);
+                    }
                     at = t;
                 }
                 if let Some(e) = core_event(&ev) {
@@ -334,13 +404,23 @@ impl Plugin for Chimera {
                 }
             }
             if at < n {
-                core.render(&mut mono[at..n]);
+                let sub_sc = sc_opt.map(|s| &s[at..n]);
+                if stereo_ensemble {
+                    core.render_stereo_with_carrier(&mut left[at..n], &mut right[at..n], sub_sc);
+                } else {
+                    core.render_with_carrier(&mut mono[at..n], sub_sc);
+                }
             }
             core.end_block(n, &shared);
         }));
+        let finite = if stereo_ensemble {
+            left.iter().all(|x| x.is_finite()) && right.iter().all(|x| x.is_finite())
+        } else {
+            mono.iter().all(|x| x.is_finite())
+        };
         // a panic, or a non-finite sample (an unstable airway): silence, for good, rather than
         // sending NaN into the host's mix bus
-        if ok.is_err() || !mono.iter().all(|x| x.is_finite()) {
+        if ok.is_err() || !finite {
             shared.faulted.store(true, Ordering::Relaxed);
             for ch in out.iter_mut() {
                 ch.fill(0.0);
@@ -348,20 +428,49 @@ impl Plugin for Chimera {
             return ProcessStatus::KeepAlive;
         }
 
-        shared.feed_scope(mono);
-        for x in mono.iter_mut() {
-            *x *= util::db_to_gain_fast(params.gain.smoothed.next());
-        }
-        let width = params.stereo_width.value();
-        if out.len() >= 2 && width > 1e-5 {
-            let (first, rest) = out.split_at_mut(1);
-            self.stereo.process_stereo(mono, first[0], rest[0], width);
-            for ch in &mut rest[1..] {
-                ch.copy_from_slice(mono);
+        if stereo_ensemble {
+            for i in 0..n {
+                mono[i] = 0.5 * (left[i] + right[i]);
+            }
+            shared.feed_scope(mono);
+            for i in 0..n {
+                let g = util::db_to_gain_fast(params.gain.smoothed.next());
+                left[i] *= g;
+                right[i] *= g;
+                mono[i] *= g;
+            }
+            let width = params.stereo_width.value();
+            if out.len() >= 2 {
+                if width > 1e-5 {
+                    self.stereo.process_stereo_in_place(left, right, width);
+                }
+                let (first, rest) = out.split_at_mut(1);
+                first[0].copy_from_slice(left);
+                rest[0].copy_from_slice(right);
+                for ch in &mut rest[1..] {
+                    ch.copy_from_slice(mono);
+                }
+            } else {
+                for ch in out.iter_mut() {
+                    ch.copy_from_slice(mono);
+                }
             }
         } else {
-            for ch in out.iter_mut() {
-                ch.copy_from_slice(mono);
+            shared.feed_scope(mono);
+            for x in mono.iter_mut() {
+                *x *= util::db_to_gain_fast(params.gain.smoothed.next());
+            }
+            let width = params.stereo_width.value();
+            if out.len() >= 2 && width > 1e-5 {
+                let (first, rest) = out.split_at_mut(1);
+                self.stereo.process_stereo(mono, first[0], rest[0], width);
+                for ch in &mut rest[1..] {
+                    ch.copy_from_slice(mono);
+                }
+            } else {
+                for ch in out.iter_mut() {
+                    ch.copy_from_slice(mono);
+                }
             }
         }
         shared.note_load(started.elapsed().as_nanos() as u64, n);

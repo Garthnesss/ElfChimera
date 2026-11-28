@@ -236,8 +236,8 @@ pub unsafe extern "C" fn engine_set_artic(h: *mut Handle, tip_free: u32) {
 
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
 /// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1),
-/// brightness, glottisModel (0..2), lossModel (0..1), fricativeModel (0..1), resonanceTuning (0..1),
-/// tractScale, pharynxWarp, belt, growl, throatMic.
+/// brightness, glottisModel (0..4), lossModel (0..1), fricativeModel (0..1), resonanceTuning (0..2),
+/// tractScale, pharynxWarp, belt, growl, throatMic, syrinxInterval, talkbox.
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -258,15 +258,17 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         drift: opt(v[9]),
         voiced: opt(v[10]).map(|x| x != 0.0),
         brightness: opt(v[11]),
-        glottis_model: opt(v[12]).map(|x| x.round().clamp(0.0, 2.0) as u8),
+        glottis_model: opt(v[12]).map(|x| x.round().clamp(0.0, 4.0) as u8),
         loss_model: opt(v[13]).map(|x| x.round().clamp(0.0, 1.0) as u8),
         fricative_model: opt(v[14]).map(|x| x.round().clamp(0.0, 1.0) as u8),
-        resonance_tuning: opt(v[15]).map(|x| x.round().clamp(0.0, 1.0) as u8),
+        resonance_tuning: opt(v[15]).map(|x| x.round().clamp(0.0, 2.0) as u8),
         tract_scale: opt(v[16]),
         pharynx_warp: opt(v[17]),
         belt: opt(v[18]),
         growl: opt(v[19]),
         throat_mic: opt(v[20]),
+        syrinx_interval: opt(v[21]),
+        talkbox: opt(v[22]),
     };
     h.engine.set_source(&p);
 }

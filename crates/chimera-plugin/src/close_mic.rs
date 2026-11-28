@@ -240,4 +240,34 @@ impl StereoBaffle {
             right[i] = (m - side) as f32;
         }
     }
+
+    /// Widen an existing stereo pair (`left`, `right`) in place while preserving exact mono sum `(L + R) / 2`.
+    pub fn process_stereo_in_place(&mut self, left: &mut [f32], right: &mut [f32], width: f32) {
+        let w = (width as f64).clamp(0.0, 1.0);
+        if w <= 1e-5 {
+            return;
+        }
+        let mask = self.ring.len() - 1;
+        let gain = 0.45 * w;
+        let n = left.len().min(right.len());
+        for i in 0..n {
+            let l = left[i] as f64;
+            let r = right[i] as f64;
+            let m = 0.5 * (l + r);
+            let s_in = 0.5 * (l - r) * (1.0 + 0.35 * w);
+            self.ring[self.pos] = m;
+            let a = self.ring[(self.pos + self.ring.len() - self.tap_a) & mask];
+            let b = self.ring[(self.pos + self.ring.len() - self.tap_b) & mask];
+            self.pos = (self.pos + 1) & mask;
+            let raw = 0.62 * a - 0.54 * b;
+            let hp = self.hp_c * (self.hp_y + raw - self.hp_x);
+            self.hp_x = raw;
+            self.hp_y = hp;
+            self.lp_y += self.lp_c * (hp - self.lp_y);
+            let s1 = Self::allpass(&mut self.ap1_buf, &mut self.ap1_pos, self.lp_y, 0.58);
+            let side = s_in + Self::allpass(&mut self.ap2_buf, &mut self.ap2_pos, s1, -0.53) * gain;
+            left[i] = (m + side) as f32;
+            right[i] = (m - side) as f32;
+        }
+    }
 }

@@ -4,7 +4,7 @@
  */
 import { engine } from "../audio/AudioEngine.ts";
 import { ARTIC_PARAMS, SOURCE_PARAMS, clipboardShortcuts, dbToVolume, gestureOpen, setRevision } from "../audio/pluginBridge.ts";
-import type { BeatStep, BodyMix, HumanArtic, Syllable, VoiceSource } from "../wasm/engine.ts";
+import type { BeatStep, BodyMix, CreatureTelemetry, HumanArtic, Syllable, VoiceSource } from "../wasm/engine.ts";
 import { TELE_LABELS, decodeTelemetry } from "../worklet/telemetry.ts";
 import { clearPluginNotes, followPluginNote, roll, useSing } from "./singing.ts";
 import { followSpoken, useSpeech } from "./speech.ts";
@@ -29,7 +29,20 @@ type Params = Record<string, number>;
 interface Snapshot {
   revision: number;
   syllablesVersion: number;
-  settings: { lyrics: string; body: BodyMix; mode: "sing" | "play" | "speak" | "beatbox"; artic: Partial<HumanArtic>; tipFree: boolean; voiced: boolean; f0: number; speech: { text: string; ipa: boolean; rate: number }; beat: { steps: (BeatStep | null)[]; bpm: number; swing: number; preset: string | null; mic: boolean; follow: boolean } };
+  settings: {
+    lyrics: string;
+    body: BodyMix;
+    mode: "sing" | "play" | "speak" | "bestiary" | "beatbox";
+    artic: Partial<HumanArtic>;
+    tipFree: boolean;
+    voiced: boolean;
+    f0: number;
+    speech: { text: string; ipa: boolean; rate: number };
+    beat: { steps: (BeatStep | null)[]; bpm: number; swing: number; preset: string | null; mic: boolean; follow: boolean };
+    creature?: string;
+    cparams?: Record<string, Record<string, number>>;
+    keyCall?: string | null;
+  };
   params: Params;
   syllables: Syllable[];
   cursor: number;
@@ -91,6 +104,11 @@ function adopt(s: Snapshot): void {
     singPdc: (s.params.sing_pdc ?? 0) > 0.5,
     studioMic: (s.params.studio_mic ?? 0) > 0.5,
     stereoWidth: s.params.stereo_width ?? 0,
+    ensemble: Math.round(s.params.ensemble ?? 0),
+    ensembleSpread: s.params.ensemble_spread ?? 0.45,
+    creature: s.settings.creature ?? "songbird",
+    cparams: s.settings.cparams ?? {},
+    keyCall: s.settings.keyCall ?? null,
     hold: false,
     heldNotes: [],
     mic,
@@ -121,9 +139,13 @@ function followParams(p: Params): void {
   const singPdc = (p.sing_pdc ?? 0) > 0.5;
   const studioMic = (p.studio_mic ?? 0) > 0.5;
   const stereoWidth = p.stereo_width ?? 0;
+  const ensemble = Math.round(p.ensemble ?? 0);
+  const ensembleSpread = p.ensemble_spread ?? 0.45;
   if (!gestureOpen("sing_pdc") && singPdc !== st.singPdc) patch.singPdc = singPdc;
   if (!gestureOpen("studio_mic") && studioMic !== st.studioMic) patch.studioMic = studioMic;
   if (!gestureOpen("stereo_width") && stereoWidth !== st.stereoWidth) patch.stereoWidth = stereoWidth;
+  if (!gestureOpen("ensemble") && ensemble !== st.ensemble) patch.ensemble = ensemble;
+  if (!gestureOpen("ensemble_spread") && ensembleSpread !== st.ensembleSpread) patch.ensembleSpread = ensembleSpread;
   if (Object.keys(patch).length) useStore.setState(patch);
   if (!gestureOpen("vibrato") && p.vibrato !== useSing.getState().vibrato) useSing.setState({ vibrato: p.vibrato });
 }
@@ -189,7 +211,13 @@ async function poll(): Promise<void> {
     const st = useStore.getState();
     if (note >= 0 && st.mode === "play") useStore.setState({ source: { ...st.source, f0: 440 * Math.pow(2, (note - 69) / 12) } });
   }
-  if (++frames % PARAMS_EVERY === 0) followParams(await getJson<Params>("/params"));
+  if (++frames % PARAMS_EVERY === 0) {
+    followParams(await getJson<Params>("/params"));
+    if (useStore.getState().mode === "bestiary") {
+      const ct = await getJson<CreatureTelemetry | null>("/ctele");
+      if (ct) engine.receive({ type: "ctelemetry", t: ct, load: engine.load });
+    }
+  }
 }
 
 let answered = performance.now();

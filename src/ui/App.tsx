@@ -10,7 +10,7 @@ import { VowelMap } from "./components/VowelMap.tsx";
 import { VoiceControls } from "./components/VoiceControls.tsx";
 import { Keys, MidiButton } from "./components/Keys.tsx";
 import { ActionBar, PrimaryButton } from "./components/ActionBar.tsx";
-import { Segmented, Toggle } from "./components/Controls.tsx";
+import { Menu, Segmented, Toggle } from "./components/Controls.tsx";
 import { Chip, Screen } from "./components/Screen.tsx";
 import { SpeakRight, speechInfo, speechSlots, speechWords } from "./components/SpeakPanel.tsx";
 import { BestiaryRight } from "./components/BestiaryPanel.tsx";
@@ -66,6 +66,7 @@ function TopBar() {
                 { value: "sing", label: "Sing" },
                 { value: "play", label: "Play" },
                 { value: "speak", label: "Speak" },
+                { value: "bestiary", label: "Bestiary" },
                 { value: "beatbox", label: "Beatbox" },
               ]
             : [
@@ -167,12 +168,26 @@ function PlayActions() {
   const toggleBreath = useStore((s) => s.toggleBreath);
   const voiced = useStore((s) => s.source.voiced);
   const setSource = useStore((s) => s.setSource);
+  const ensemble = useStore((s) => s.ensemble);
+  const setStudio = useStore((s) => s.setStudio);
   return (
     <ActionBar label="Voice" onSpace={() => void toggleBreath()}>
       <PrimaryButton label="Breathe" icon="breath" playing={hold} onClick={() => void toggleBreath()} />
       <Chip on={!voiced} onClick={() => setSource({ voiced: !voiced })}>
         Whisper
       </Chip>
+      {inPlugin && (
+        <Menu
+          label="Ensemble"
+          value={String(ensemble)}
+          options={[
+            { value: "0", label: "Solo · 1 throat" },
+            { value: "1", label: "Doubler · 2 throats" },
+            { value: "2", label: "SATB Choir · 4 throats" },
+          ]}
+          onChange={(v) => setStudio({ ensemble: Number(v) })}
+        />
+      )}
     </ActionBar>
   );
 }

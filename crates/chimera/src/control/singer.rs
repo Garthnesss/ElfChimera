@@ -58,6 +58,8 @@ pub struct Singer {
     tails: Vec<f64>,
     /// endings whose breath-out has not been dropped by a following note
     exhales_live: bool,
+    /// explicit next-syllable melisma hint for auxiliary/choir singers driven via `sing_explicit`
+    next_melisma_hint: Option<bool>,
     scratch: Vec<Gesture>,
     pub body: BodyMix,
     /// vibrato depth on held vowels (cents)
@@ -83,6 +85,7 @@ impl Singer {
             next_tag: 2.0,
             tails: Vec::with_capacity(MAX_TAILS + 1),
             exhales_live: false,
+            next_melisma_hint: None,
             scratch: Vec::with_capacity(SCRATCH),
             body: BodyMix::MALE,
             vibrato: 35.0,
@@ -105,9 +108,46 @@ impl Singer {
         self.sounding.as_ref().map(|s| s.midi)
     }
 
+    /// Gesture tag of the currently held vowel, if any (unchanged across melisma pitch glides).
+    pub fn sounding_tag(&self) -> Option<f64> {
+        self.sounding.as_ref().map(|s| s.tag)
+    }
+
     /// Whether any key is down.
     pub fn any_key_down(&self) -> bool {
         !self.keys.is_empty()
+    }
+
+    /// Number of syllables in the loaded lyrics.
+    pub fn syllable_count(&self) -> usize {
+        self.syllables.len().max(1)
+    }
+
+    /// Raw syllable at index `i` (wrapped; falls back to `"ah"` if empty).
+    pub fn syllable_at(&self, i: usize) -> LiveSyllable {
+        if self.syllables.is_empty() {
+            return LiveSyllable::ah();
+        }
+        self.syllables[i % self.syllables.len()]
+    }
+
+    /// Whether the syllable at index `i` (wrapped) is a melisma (`"-"`).
+    pub fn is_melisma_at(&self, i: usize) -> bool {
+        !self.syllables.is_empty() && self.syllables[i % self.syllables.len()].melisma
+    }
+
+    /// Syllable at `i` resolved for standalone onset (if `i` is a melisma, returns its parent vowel without onset).
+    pub fn resolved_syllable_at(&self, i: usize) -> LiveSyllable {
+        if self.syllables.is_empty() {
+            return LiveSyllable::ah();
+        }
+        let idx = i % self.syllables.len();
+        let syl = self.syllables[idx];
+        if syl.melisma {
+            LiveSyllable { onset: Default::default(), ..self.parent_of(idx) }
+        } else {
+            syl
+        }
     }
 
     /// New lyrics from [`syllables_from`]: the cursor goes back to the first syllable, a note
@@ -139,6 +179,10 @@ impl Singer {
     }
 
     fn start_note(&mut self, e: &mut Engine, syl: LiveSyllable, midi: u8, velocity: f64) {
+        self.start_note_offset(e, syl, midi, velocity, 0.0);
+    }
+
+    fn start_note_offset(&mut self, e: &mut Engine, syl: LiveSyllable, midi: u8, velocity: f64, extra_lead: f64) {
         let tag = self.take_tag();
         let from = self.sounding.take();
         self.scratch.clear();
@@ -150,8 +194,8 @@ impl Singer {
                 g.targets.set(ControlKey::BREATH, b * breath);
             }
         }
-        let lead = if self.lookahead > 0.0 { (self.lookahead - vowel_t0).max(LEAD) } else { LEAD };
-        if self.lookahead > 0.0 {
+        let lead = (if self.lookahead > 0.0 { (self.lookahead - vowel_t0).max(LEAD) } else { LEAD }) + extra_lead.max(0.0);
+        if self.lookahead > 0.0 || extra_lead > 0.0 {
             let rel_t = e.clock() + lead;
             if self.exhales_live {
                 for t in &self.tails {
@@ -179,11 +223,30 @@ impl Singer {
         self.sounding = Some(Sounding { midi, syl, tag });
     }
 
+    /// Sing an explicit syllable on an auxiliary/choir voice with optional `extra_lead` micro-stagger (zero allocations).
+    /// Preserves `raw_syl.melisma` so legato melismas glide the held vowel identically to `note_on`, while falling back
+    /// to `resolved_syl` when no vowel is held and suppressing the coda when `next_melisma` follows.
+    pub fn sing_explicit(&mut self, e: &mut Engine, raw_syl: LiveSyllable, resolved_syl: LiveSyllable, next_melisma: bool, midi: u8, velocity: f64, extra_lead: f64) {
+        self.keys.retain(|&k| k != midi);
+        self.keys.push(midi);
+        self.next_melisma_hint = Some(next_melisma);
+        if raw_syl.melisma && self.sounding.is_some() {
+            self.glide_offset(e, midi, extra_lead);
+        } else {
+            self.start_note_offset(e, resolved_syl, midi, velocity, extra_lead);
+        }
+    }
+
     /// The held vowel moves to a new pitch (melisma, or back to a key still down).
     fn glide(&mut self, e: &mut Engine, midi: u8) {
+        self.glide_offset(e, midi, 0.0);
+    }
+
+    fn glide_offset(&mut self, e: &mut Engine, midi: u8, extra_lead: f64) {
         let Some(s) = self.sounding.as_mut() else { return };
-        if self.lookahead > 0.0 {
-            e.release_at(s.tag + 1.0, e.clock() + self.lookahead);
+        let extra = extra_lead.max(0.0);
+        if self.lookahead > 0.0 || extra > 0.0 {
+            e.release_at(s.tag + 1.0, e.clock() + self.lookahead.max(0.0) + extra);
         } else {
             e.release(s.tag + 1.0);
         }
@@ -191,13 +254,14 @@ impl Singer {
         let tag = s.tag;
         self.scratch.clear();
         plan_melisma_into(midi as f64, &MelismaOptions { vibrato: self.vibrato, tag }, &mut self.scratch);
-        e.schedule(&self.scratch, LEAD + self.lookahead.max(0.0), false);
+        e.schedule(&self.scratch, LEAD + self.lookahead.max(0.0) + extra, false);
     }
 
     /// A key went down. `velocity` in MIDI units (0–127).
     pub fn note_on(&mut self, e: &mut Engine, midi: u8, velocity: f64) {
         self.keys.retain(|&k| k != midi);
         self.keys.push(midi);
+        self.next_melisma_hint = None;
         let i = self.cursor % self.syllables.len();
         let syl = self.syllables[i];
         if syl.melisma && self.sounding.is_some() {
@@ -235,7 +299,8 @@ impl Singer {
         }
         self.sung = None;
         // a melisma comes next: this vowel carries on there, and the coda waits for the chain's end
-        if self.syllables.get(self.cursor).is_some_and(|n| n.melisma) {
+        let hold_melisma = self.next_melisma_hint.take().unwrap_or_else(|| self.syllables.get(self.cursor).is_some_and(|n| n.melisma));
+        if hold_melisma {
             return;
         }
         self.scratch.clear();
@@ -270,6 +335,7 @@ impl Singer {
         }
         self.tails.clear();
         self.exhales_live = false;
+        self.next_melisma_hint = None;
         self.keys.clear();
         self.sung = None;
     }

@@ -12,7 +12,9 @@ use crate::control::score::{Blended, ControlKey, Gesture, GestureScore, Label, N
 use crate::math::{PI, clamp, exp, js_max, js_min, js_sign, js_trunc_i32, pow, sqrt, tanh};
 use crate::physics::CM_H2O;
 use crate::sources::glottis::GlottisModel;
+use crate::sources::syrinx::SyrinxLabia;
 use crate::sources::two_mass::TwoMassGlottis;
+use crate::sources::valves::LipReed;
 use crate::sources::ventricular::VentricularValve;
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +73,12 @@ pub struct VoiceSource {
     /// Throat/cheek wall contact-mic sub-fundamental blend 0..1
     #[serde(default)]
     pub throat_mic: f64,
+    /// Second-bronchus pitch interval in semitones (-12..+12) when `GlottisModel::Syrinx` is active
+    #[serde(default)]
+    pub syrinx_interval: f64,
+    /// Heil 1973 physical talkbox carrier mix (0 = normal glottis, 1 = external sidechain / PolyBLEP hose driver)
+    #[serde(default)]
+    pub talkbox: f64,
 }
 
 fn default_brightness() -> f64 {
@@ -105,6 +113,8 @@ pub const DEFAULT_SOURCE: VoiceSource = VoiceSource {
     belt: 0.0,
     growl: 0.0,
     throat_mic: 0.0,
+    syrinx_interval: 0.0,
+    talkbox: 0.0,
 };
 
 /// Vocal effort from the lung pressure (cmH₂O). The folds read 0.8 less than the lungs while the
@@ -160,6 +170,10 @@ pub struct SourcePatch {
     pub growl: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub throat_mic: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub syrinx_interval: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub talkbox: Option<f64>,
 }
 
 impl SourcePatch {
@@ -171,13 +185,13 @@ impl SourcePatch {
         macro_rules! set {
             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic, syrinx_interval, talkbox);
     }
     pub fn merge(&mut self, o: &SourcePatch) {
         macro_rules! set {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic, syrinx_interval, talkbox);
     }
     pub fn from_source(s: &VoiceSource) -> Self {
         SourcePatch {
@@ -202,6 +216,8 @@ impl SourcePatch {
             belt: Some(s.belt),
             growl: Some(s.growl),
             throat_mic: Some(s.throat_mic),
+            syrinx_interval: Some(s.syrinx_interval),
+            talkbox: Some(s.talkbox),
         }
     }
 }
@@ -289,10 +305,23 @@ pub struct HumanVoice {
     pub airway: HumanAirway,
     pub glottis: crate::sources::glottis::ParametricGlottis,
     pub two_mass: TwoMassGlottis,
+    pub syrinx_l: SyrinxLabia,
+    pub syrinx_r: SyrinxLabia,
+    pub brass_reed: LipReed,
     pub ventricular: VentricularValve,
     pub artic: ArticulatorBank,
     pub source: VoiceSource,
+    /// Rothenberg (1968) active supraglottal cavity expansion state (0..1) during voiced obstruents
+    pub obstruent_exp: f64,
+    // Talkbox compression-driver & PolyBLEP fallback state
+    tb_phase: f64,
+    tb_horn_lp: f64,
+    tb_horn_coef: f64,
+    tb_sc_env: f64,
+    tb_prev_in: f64,
     dec: Decimator,
+    /// true for non-primary ensemble throats (skips UI scope/RMS telemetry & runs 2D spline geometry at ~300 Hz)
+    pub auxiliary: bool,
     /// internal samples per control step
     ctrl_every: usize,
     ctrl_counter: i64,
@@ -365,10 +394,20 @@ impl HumanVoice {
             airway,
             glottis: crate::sources::glottis::ParametricGlottis::new(fs),
             two_mass: TwoMassGlottis::new(fs, body.fold_length, body.scale),
+            syrinx_l: SyrinxLabia::new(fs, 0.0),
+            syrinx_r: SyrinxLabia::new(fs, 1.0),
+            brass_reed: LipReed::new(fs),
             ventricular: VentricularValve::new(fs, body.fold_length, body.scale),
             artic: ArticulatorBank::new(),
             source: DEFAULT_SOURCE,
+            obstruent_exp: 0.0,
+            tb_phase: 0.0,
+            tb_horn_lp: 0.0,
+            tb_horn_coef: 1.0 - exp((-2.0 * PI * 1150.0) / fs),
+            tb_sc_env: 0.0,
+            tb_prev_in: 0.0,
             dec: Decimator::new(m),
+            auxiliary: false,
             ctrl_every: 64 * m,
             ctrl_counter: 0,
             gate: 0.0,
@@ -463,6 +502,25 @@ impl HumanVoice {
         self.gate_target = clamp(level, 0.0, 1.5);
     }
 
+    /// Reseed biological PRNGs and slow drift so multi-throat ensembles never comb-filter.
+    pub fn reseed(&mut self, seed: u32) {
+        self.glottis.reseed(seed);
+        self.two_mass.reseed(seed);
+        self.airway.net.reseed(seed);
+    }
+
+    /// Configure as an auxiliary ensemble throat (Doubler / SATB Choir): skips unused UI scope/RMS
+    /// buffers and updates 2D midsagittal spline geometry at ~300 Hz (with sub-stepped articulator ODEs
+    /// and per-sample linear area ramps in `AirwayNetwork::step`), keeping 4-voice 96 kHz polyphony real-time.
+    pub fn set_auxiliary(&mut self, aux: bool) {
+        self.auxiliary = aux;
+        self.ctrl_every = if aux {
+            ((self.fs / 300.0).round() as usize).max(64 * self.m)
+        } else {
+            64 * self.m
+        };
+    }
+
     fn apply_source(&mut self) {
         let s = self.source;
         self.airway.set_physics_models(
@@ -523,18 +581,37 @@ impl HumanVoice {
 
     /// Render `out.len()` output samples.
     pub fn render(&mut self, out: &mut [f32]) {
+        self.render_with_carrier(out, None);
+    }
+
+    /// Render `out.len()` output samples, optionally injecting an external audio carrier (`carrier`)
+    /// into the 1973 Heil Talk Box oropharyngeal hose port when `source.talkbox > 0`.
+    pub fn render_with_carrier(&mut self, out: &mut [f32], carrier: Option<&[f32]>) {
         let m = self.m;
+        let inv_m = 1.0 / m as f64;
         let lungs = self.airway.lungs;
         let (lung_port, lung_excess, lung_coef) = (self.airway.lung_port, self.airway.lung_port_excess, self.airway.lung_port_coef);
         let sub_node = self.airway.trachea.last_node();
         let supra = self.airway.pharynx.first_node();
+        let hose_node = self.airway.pharynx.node(1.min(self.airway.n_ph.saturating_sub(1)));
         let gp = self.airway.glottis_port;
         let n_ph = self.airway.n_ph;
         let n_or = self.airway.n_or;
         let ph_first = self.airway.pharynx.first_node();
         let or_first = self.airway.oral.first_node();
-        for o in out.iter_mut() {
-            for _ in 0..m {
+        let k_scale = self.airway.body.scale;
+        let k2 = k_scale * k_scale;
+        for (idx, o) in out.iter_mut().enumerate() {
+            let sc_target = carrier.and_then(|c| c.get(idx)).copied().unwrap_or(0.0) as f64;
+            let sc_prev = self.tb_prev_in;
+            self.tb_prev_in = sc_target;
+            let sc_abs = sc_target.abs();
+            if sc_abs > self.tb_sc_env {
+                self.tb_sc_env += 0.08 * (sc_abs - self.tb_sc_env);
+            } else {
+                self.tb_sc_env *= 0.9992;
+            }
+            for sub_i in 0..m {
                 if self.ctrl_counter <= 0 {
                     self.control();
                 }
@@ -544,19 +621,96 @@ impl HumanVoice {
                 // the port's resistance is for sound: below its corner the lungs give back what it
                 // takes beyond the lower airways' own, a passive R_dc + R·s/(s + ωc)
                 self.lung_flow += lung_coef * (net.u[lung_port] - self.lung_flow);
-                net.set_fixed_pressure(lungs, self.p_lung_now + lung_excess * self.lung_flow);
+                let tb_mix = clamp(self.source.talkbox, 0.0, 1.0);
+                let lung_scale = if tb_mix > 1e-6 { 1.0 - 0.65 * tb_mix } else { 1.0 };
+                net.set_fixed_pressure(lungs, (self.p_lung_now + lung_excess * self.lung_flow) * lung_scale);
                 let growl_on = self.ventricular.growl > 1e-6;
                 let p_down = if growl_on { self.ventricular.p_intra } else { net.p[supra] };
-                let a_raw = if GlottisModel::from_u8(self.source.glottis_model) == GlottisModel::TwoMass {
-                    let area = self.two_mass.next(net.p[sub_node], p_down);
-                    self.glottis.f0_now = self.two_mass.f0_now;
-                    self.glottis.voicing = self.two_mass.voicing;
-                    self.glottis.area = area;
-                    self.glottis.set_cycle_phase(self.two_mass.cycle_phase());
-                    area
-                } else {
-                    self.glottis.next(net.p[sub_node] - p_down)
+                let dp_g = net.p[sub_node] - p_down;
+                let g_model = GlottisModel::from_u8(self.source.glottis_model);
+                let mut a_raw = match g_model {
+                    GlottisModel::TwoMass => {
+                        let area = self.two_mass.next(net.p[sub_node], p_down);
+                        self.glottis.f0_now = self.two_mass.f0_now;
+                        self.glottis.voicing = self.two_mass.voicing;
+                        self.glottis.area = area;
+                        self.glottis.set_cycle_phase(self.two_mass.cycle_phase());
+                        area
+                    }
+                    GlottisModel::Syrinx => {
+                        let _ = self.glottis.next(dp_g);
+                        let f0 = clamp(self.glottis.f0_now, 35.0, 4000.0);
+                        let iv = clamp(self.source.syrinx_interval, -12.0, 12.0);
+                        self.syrinx_l.f0 = f0;
+                        self.syrinx_r.f0 = clamp(f0 * pow(2.0, iv / 12.0), 35.0, 6000.0);
+                        let drv = clamp(0.18 + 0.62 * self.glottis.params.effort + 0.25 * (self.source.brightness - 0.25), 0.05, 1.0);
+                        let ten = clamp(self.source.tension, 0.05, 0.98);
+                        self.syrinx_l.drive = drv;
+                        self.syrinx_r.drive = drv;
+                        self.syrinx_l.tension = ten;
+                        self.syrinx_r.tension = ten;
+                        self.syrinx_l.gate = 1.0;
+                        self.syrinx_r.gate = 1.0;
+                        let ol = self.syrinx_l.next();
+                        let or_ = self.syrinx_r.next();
+                        let w_r = if iv.abs() < 0.02 { 0.22 } else { 0.48 };
+                        let open = (1.0 - w_r) * ol + w_r * or_;
+                        let area = js_max(0.0, 1.25 * self.glottis.vibratory_scale() * open + self.glottis.static_area());
+                        self.glottis.area = area;
+                        area
+                    }
+                    GlottisModel::BrassReed => {
+                        let _ = self.glottis.next(dp_g);
+                        let ten = clamp(self.source.tension, 0.0, 1.0);
+                        let f_reed = clamp(self.glottis.f0_now * 0.88, 32.0, 1800.0);
+                        self.brass_reed.f = f_reed;
+                        self.brass_reed.zeta = 0.065 + 0.09 * (1.0 - ten);
+                        self.brass_reed.width = 1.25 * k_scale;
+                        self.brass_reed.h0 = 0.003 * k_scale;
+                        let f_scale = clamp((f_reed / 180.0) * (f_reed / 180.0), 0.35, 14.0);
+                        self.brass_reed.surface_per_mass = (34.0 * f_scale) / k_scale;
+                        let reed_open = clamp(self.brass_reed.next(dp_g), 0.0, 0.55 * k2);
+                        let area = js_max(0.0, reed_open * self.glottis.voicing + self.glottis.static_area());
+                        self.glottis.area = area;
+                        area
+                    }
+                    GlottisModel::Stock | GlottisModel::FantLf => self.glottis.next(dp_g),
                 };
+                if tb_mix > 1e-6 {
+                    let stat = self.glottis.static_area();
+                    a_raw = stat + (a_raw - stat) * (1.0 - 0.94 * tb_mix);
+                    // Linearly interpolate external sidechain sample across oversampled substeps;
+                    // when no sidechain audio is patched in (`tb_sc_env < 4e-4`), generate a band-limited
+                    // PolyBLEP sawtooth carrier at `f0_now` gated by breath so Talkbox plays standalone too.
+                    let frac = (sub_i + 1) as f64 * inv_m;
+                    let ext_sig = sc_prev + (sc_target - sc_prev) * frac;
+                    let dt_phase = clamp(self.glottis.f0_now / self.fs, 1e-5, 0.45);
+                    self.tb_phase += dt_phase;
+                    if self.tb_phase >= 1.0 {
+                        self.tb_phase -= 1.0;
+                    }
+                    let p = self.tb_phase;
+                    let mut saw = 2.0 * p - 1.0;
+                    if p < dt_phase {
+                        let t_b = p / dt_phase;
+                        saw -= t_b + t_b - t_b * t_b - 1.0;
+                    } else if p > 1.0 - dt_phase {
+                        let t_b = (p - 1.0) / dt_phase;
+                        saw -= t_b * t_b + t_b + t_b + 1.0;
+                    }
+                    let sc_blend = clamp((self.tb_sc_env - 2e-4) / 1.5e-3, 0.0, 1.0);
+                    let gate_env = clamp(self.gate.abs(), 0.0, 1.2);
+                    // When external sidechain is active, let articulatory movement or breath pass it
+                    // even if vocal cords are whispered (`voiced = false`), or gate gently when idle.
+                    let carrier_raw = sc_blend * ext_sig * (0.25 + 0.75 * js_max(gate_env, if self.score.size() > 0 { 1.0 } else { 0.0 }))
+                        + (1.0 - sc_blend) * saw * gate_env * 0.55;
+                    self.tb_horn_lp += self.tb_horn_coef * (carrier_raw - self.tb_horn_lp);
+                    let horn_u = (0.72 * self.tb_horn_lp + 0.28 * carrier_raw) * 320.0 * k2 * tb_mix;
+                    net.ext_flow[hose_node] += horn_u;
+                    if sc_blend > 0.2 && ext_sig.abs() > 1e-3 {
+                        self.glottis.voicing = js_max(self.glottis.voicing, tb_mix * 0.85);
+                    }
+                }
                 let a = if growl_on {
                     let eff = self.ventricular.step(a_raw, net.p[sub_node], net.p[supra], net.u[gp], self.glottis.f0_now);
                     self.glottis.area = eff;
@@ -601,30 +755,34 @@ impl HumanVoice {
                     *o = v as f32;
                     self.out_acc += v * v;
                     self.out_count += 1;
-                    // glottal scope at output rate
-                    self.scope_area[self.scope_pos] = a as f32;
-                    self.scope_flow[self.scope_pos] = net.u[gp] as f32;
-                    let ph = self.glottis.cycle_phase();
-                    if ph < self.last_phase {
-                        self.cycle_starts[self.cycle_idx & 7] = self.scope_pos;
-                        self.cycle_idx += 1;
+                    if !self.auxiliary {
+                        // glottal scope at output rate
+                        self.scope_area[self.scope_pos] = a as f32;
+                        self.scope_flow[self.scope_pos] = net.u[gp] as f32;
+                        let ph = self.glottis.cycle_phase();
+                        if ph < self.last_phase {
+                            self.cycle_starts[self.cycle_idx & 7] = self.scope_pos;
+                            self.cycle_idx += 1;
+                        }
+                        self.last_phase = ph;
+                        self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
                     }
-                    self.last_phase = ph;
-                    self.scope_pos = (self.scope_pos + 1) % SCOPE_LEN;
                 }
-                // decimated RMS accumulation for the pressure visualisation
-                self.sub = self.sub.wrapping_add(1);
-                if self.sub & 3 == 0 {
-                    let p = &self.airway.net.p;
-                    for k in 0..n_ph {
-                        let v = p[ph_first + k];
-                        self.rms_acc[k] += v * v;
+                if !self.auxiliary {
+                    // decimated RMS accumulation for the pressure visualisation
+                    self.sub = self.sub.wrapping_add(1);
+                    if self.sub & 3 == 0 {
+                        let p = &self.airway.net.p;
+                        for k in 0..n_ph {
+                            let v = p[ph_first + k];
+                            self.rms_acc[k] += v * v;
+                        }
+                        for k in 0..n_or {
+                            let v = p[or_first + k];
+                            self.rms_acc[n_ph + k] += v * v;
+                        }
+                        self.rms_count += 1;
                     }
-                    for k in 0..n_or {
-                        let v = p[or_first + k];
-                        self.rms_acc[n_ph + k] += v * v;
-                    }
-                    self.rms_count += 1;
                 }
             }
         }
@@ -641,7 +799,12 @@ impl HumanVoice {
             self.score.blend_all(t, &mut self.blend);
             let b = &self.blend;
             // performer's base posture keeps a small say on keys the score controls
-            self.artic.step(dt, Some(&b[..]), 0.05);
+            if self.auxiliary && dt > 0.002 {
+                self.artic.step(0.5 * dt, Some(&b[..]), 0.05);
+                self.artic.step(0.5 * dt, Some(&b[..]), 0.05);
+            } else {
+                self.artic.step(dt, Some(&b[..]), 0.05);
+            }
             let gp = &mut self.glottis.params;
             let k2 = self.airway.body.scale * self.airway.body.scale;
             let ab = b[ControlKey::ABDUCTION.index()];
@@ -667,18 +830,61 @@ impl HumanVoice {
                 self.score.prune(t - 0.2);
             }
         } else {
-            self.artic.step(dt, None, 1.0);
+            if self.auxiliary && dt > 0.002 {
+                self.artic.step(0.5 * dt, None, 1.0);
+                self.artic.step(0.5 * dt, None, 1.0);
+            } else {
+                self.artic.step(dt, None, 1.0);
+            }
             self.glottis.params.abduction = self.base_abduction;
             self.glottis.params.closure = self.base_closure;
             self.score_f0 = None;
         }
         self.clock += dt;
-        // Sundberg (1975) high-note resonance tuning: when f0 rises past ~240 Hz, singers widen jaw
-        // and lip aperture so F1 stays at or above f0, preventing hollow/starved soprano & belt notes.
-        let sundberg = ResonanceTuning::from_u8(self.source.resonance_tuning) == ResonanceTuning::Sundberg75;
+        // Sundberg (1975) high-note resonance tuning & Haskins (1989) Task-Dynamics + Rothenberg (1968)
+        // active supraglottal expansion during voiced obstruent closures.
+        let res_mode = ResonanceTuning::from_u8(self.source.resonance_tuning);
+        let sundberg = res_mode != ResonanceTuning::Off;
+        let haskins = res_mode == ResonanceTuning::Haskins89;
+        if haskins {
+            let k2 = self.airway.body.scale * self.airway.body.scale;
+            let min_or = self.airway.or_min.iter().copied().fold(f64::INFINITY, js_min);
+            let vel_open = self.airway.frame.as_ref().map_or(0.0, |f| f.velum_port);
+            let voiced_stop = self.source.voiced
+                && self.gate > 0.15
+                && min_or < 0.14 * k2
+                && vel_open < 0.08 * k2
+                && self.glottis.params.abduction < 0.09 * k2;
+            let goal = if voiced_stop { 1.0 } else { 0.0 };
+            let tau_exp = if goal > self.obstruent_exp { 0.016 } else { 0.035 };
+            self.obstruent_exp += (goal - self.obstruent_exp) * (1.0 - exp(-dt / tau_exp));
+            crate::airway::network::tiny(&mut self.obstruent_exp);
+        } else {
+            self.obstruent_exp = 0.0;
+        }
+        let obs_exp = self.obstruent_exp;
+        let eff_tgt = self.artic.effective;
+        let tip_free = self.artic.tip_free;
         let belt = clamp(self.source.belt, 0.0, 1.0);
         let belt_on = belt > 1e-6;
         let tune_artic = |mut x: crate::anatomy::human::HumanArtic, f0: f64| -> crate::anatomy::human::HumanArtic {
+            if haskins {
+                // Saltzman & Munhall (1989): inter-articulator jaw/lip & jaw/tongue constriction synergy
+                if eff_tgt.lip_ap < 0.18 && eff_tgt.labiodental < 0.25 {
+                    let jaw_lag = js_max(0.0, x.jaw - 0.35);
+                    x.jaw = clamp(x.jaw - 0.32 * jaw_lag, -0.1, 2.6);
+                    x.lip_ap = clamp(x.lip_ap - 0.38 * jaw_lag, -0.4, 2.4);
+                } else if !tip_free && eff_tgt.tt_y > 8.2 {
+                    let jaw_excess = js_max(0.0, x.jaw - 0.45);
+                    x.jaw = clamp(x.jaw - 0.28 * jaw_excess, -0.1, 2.6);
+                }
+                // Rothenberg (1968): active tongue-root advancement + larynx lowering sustains
+                // transglottal pressure Δp across voiced stop closures (the pre-burst voice bar).
+                if obs_exp > 1e-6 {
+                    x.root = clamp(x.root + 0.46 * obs_exp, -1.0, 1.0);
+                    x.larynx = clamp(x.larynx - 0.42 * obs_exp, -1.6, 1.6);
+                }
+            }
             if sundberg && f0 > 240.0 {
                 let u = clamp((f0 - 240.0) / 520.0, 0.0, 1.0);
                 // Only open oral vowels/postures (leave consonant closures like /p, b, m, f/ intact)
@@ -733,7 +939,14 @@ impl HumanVoice {
         crate::airway::network::tiny(&mut self.gate);
         self.glottis.flush_tiny();
         self.two_mass.flush_tiny();
+        self.syrinx_l.flush_tiny();
+        self.syrinx_r.flush_tiny();
+        self.brass_reed.flush_tiny();
         self.ventricular.flush_tiny();
+        crate::airway::network::tiny(&mut self.obstruent_exp);
+        crate::airway::network::tiny(&mut self.tb_horn_lp);
+        crate::airway::network::tiny(&mut self.tb_sc_env);
+        crate::airway::network::tiny(&mut self.tb_prev_in);
         crate::airway::network::tiny(&mut self.dc_x);
         crate::airway::network::tiny(&mut self.dc_y);
         crate::airway::network::tiny(&mut self.lim_env);
@@ -752,12 +965,14 @@ impl HumanVoice {
         self.glottis.params.f0 = self.f0;
         self.two_mass.params = self.glottis.params;
         // smoothed mean flow per tract node (for particle speeds)
-        let a = 1.0 - exp(-dt / 0.03);
-        let n_ph = self.airway.n_ph;
-        for k in 0..n_ph + self.airway.n_or {
-            let br = if k < n_ph { self.airway.branch_of(self.airway.pharynx, k as isize) } else { self.airway.branch_of(self.airway.oral, (k - n_ph) as isize) };
-            self.flow_sm[k] += a * (self.airway.net.u[br] - self.flow_sm[k]);
-            crate::airway::network::tiny(&mut self.flow_sm[k]);
+        if !self.auxiliary {
+            let a = 1.0 - exp(-dt / 0.03);
+            let n_ph = self.airway.n_ph;
+            for k in 0..n_ph + self.airway.n_or {
+                let br = if k < n_ph { self.airway.branch_of(self.airway.pharynx, k as isize) } else { self.airway.branch_of(self.airway.oral, (k - n_ph) as isize) };
+                self.flow_sm[k] += a * (self.airway.net.u[br] - self.flow_sm[k]);
+                crate::airway::network::tiny(&mut self.flow_sm[k]);
+            }
         }
     }
 
@@ -798,9 +1013,18 @@ impl HumanVoice {
     /// see `AirwayNetwork::flush_tiny`).
     pub fn denormal_states(&self) -> usize {
         use crate::airway::network::is_denormal;
-        let own = [self.gate, self.dc_x, self.dc_y, self.lim_env, self.p_lung_now, self.lung_flow];
+        let own = [self.gate, self.dc_x, self.dc_y, self.lim_env, self.p_lung_now, self.lung_flow, self.obstruent_exp, self.tb_horn_lp, self.tb_sc_env, self.tb_prev_in];
         let artic = ArticKey::ALL.iter().filter(|k| is_denormal(self.artic.x.get(**k))).count() + self.artic.v.iter().filter(|v| is_denormal(**v)).count();
-        self.airway.net.denormal_states() + self.glottis.denormal_states() + self.two_mass.denormal_states() + self.ventricular.denormal_states() + own.iter().filter(|x| is_denormal(**x)).count() + self.flow_sm.iter().filter(|x| is_denormal(**x)).count() + artic
+        self.airway.net.denormal_states()
+            + self.glottis.denormal_states()
+            + self.two_mass.denormal_states()
+            + self.syrinx_l.denormal_states()
+            + self.syrinx_r.denormal_states()
+            + self.brass_reed.denormal_states()
+            + self.ventricular.denormal_states()
+            + own.iter().filter(|x| is_denormal(**x)).count()
+            + self.flow_sm.iter().filter(|x| is_denormal(**x)).count()
+            + artic
     }
 
     /// Fill a telemetry snapshot and reset the accumulators.

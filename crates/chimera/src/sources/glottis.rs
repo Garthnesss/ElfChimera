@@ -21,6 +21,10 @@ pub enum GlottisModel {
     FantLf = 1,
     /// Ishizaka & Flanagan (1972) + Pelorson (1994) + Story & Titze (1995) self-oscillating two-mass folds.
     TwoMass = 2,
+    /// Gardner & Mindlin (2001): dual-bronchus avian syrinx labia mounted in the human larynx.
+    Syrinx = 3,
+    /// Backus (1965) / Fletcher (1993): outward-striking brass/elephant lip-reed valve in the human larynx.
+    BrassReed = 4,
 }
 
 impl GlottisModel {
@@ -29,6 +33,8 @@ impl GlottisModel {
         match v {
             1 => GlottisModel::FantLf,
             2 => GlottisModel::TwoMass,
+            3 => GlottisModel::Syrinx,
+            4 => GlottisModel::BrassReed,
             _ => GlottisModel::Stock,
         }
     }
@@ -170,6 +176,25 @@ impl ParametricGlottis {
         self.phase = 0.0;
         self.voicing_sm = 0.0;
         self.dp_sm = 0.0;
+    }
+
+    /// Reseed biological jitter, shimmer, vibrato phase, and 1/f pitch drift for independent ensemble throats.
+    pub fn reseed(&mut self, seed: u32) {
+        self.rng = Rng::new(seed ^ 0x0309_1985);
+        self.drift = Drift::new(self.fs / 32.0, 0.3, seed.wrapping_mul(0x9e37_79b9) ^ 4242);
+        self.vib_phase = ((seed & 0xff) as f64) / 256.0;
+    }
+
+    /// Instantaneous vibratory peak area (cm²) including effort, shimmer, and voicing gate.
+    #[inline]
+    pub fn vibratory_scale(&self) -> f64 {
+        self.amp_sm * self.cycle_amp * self.voicing_sm
+    }
+
+    /// Instantaneous static abduction + posterior chink area (cm²).
+    #[inline]
+    pub fn static_area(&self) -> f64 {
+        self.static_sm * (1.0 - 0.92 * self.closure_sm)
     }
 
     /// Advance one sample. `dp` is the instantaneous transglottal pressure (p_sub − p_supra).

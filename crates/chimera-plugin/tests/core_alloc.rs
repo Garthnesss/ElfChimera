@@ -5,7 +5,7 @@ use chimera::engine::Engine;
 use chimera::phonetics::beatbox::{BeatStep, parse_beat};
 use chimera::phonetics::syllables::lyrics_to_syllables;
 use chimera::voice::human_voice::SourcePatch;
-use chimera_plugin::core::{Core, Event, Mode, Prepared, Settings, Shared, Transport, UiNote, VoiceParams};
+use chimera_plugin::core::{Core, Event, Mode, Prepared, PreparedCreature, Settings, Shared, Transport, UiNote, VoiceParams};
 use chimera_plugin::g2p;
 use chimera_plugin::speech::{SpeechSettings, plan_lines, plan_pad};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -56,6 +56,10 @@ fn params() -> VoiceParams {
         belt: 0.0,
         growl: 0.0,
         throat_mic: 0.0,
+        syrinx_interval: 0.0,
+        talkbox: 0.0,
+        ensemble: 0,
+        ensemble_spread: 0.45,
         sing_pdc: false,
         studio_mic: false,
         restart: true,
@@ -86,7 +90,9 @@ fn the_audio_threads_path_does_not_allocate() {
     let t = Transport { playing: true, position: Some(0.0), ..Default::default() };
 
     // what the main thread prepares (it may allocate) between the blocks that take it
-    let voices = [BodyMix::MALE, BodyMix::FEMALE, BodyMix::new(0.5, 0.2)].map(|b| (Engine::prepare_voice(44100.0, b), b));
+    let voices = [BodyMix::MALE, BodyMix::FEMALE, BodyMix::new(0.5, 0.2)].map(|b| (Engine::prepare_voice(44100.0, b), Engine::prepare_voice(44100.0, b), b));
+    let creatures = ["songbird", "seal", "alligator", "elephant"].map(|id| PreparedCreature::build(44100.0, chimera::creatures::creature_by_id(id).unwrap(), &[]));
+    let mut creatures = creatures.into_iter();
     let lyrics: Vec<_> = ["Strengths high - - hour", "sixths"].iter().map(|l| lyrics_to_syllables(l, g2p())).collect();
     let mut voices = voices.into_iter();
     let mut lyrics = lyrics.into_iter();
@@ -113,8 +119,9 @@ fn the_audio_threads_path_does_not_allocate() {
     measured(&mut c, &params(), t, &mut buf, &[]);
     for round in 0..5u8 {
         // a new body: the telemetry grows to fit it
-        if let Some((v, b)) = voices.next() {
+        if let Some((v, dv, b)) = voices.next() {
             shared.send_voice(v, b);
+            shared.send_doubler_voice(dv, b);
         }
         measured(&mut c, &params(), t, &mut buf, &[]);
         // new lyrics, handed over by the same lock
@@ -141,25 +148,45 @@ fn the_audio_threads_path_does_not_allocate() {
         });
         measured(&mut c, &params(), t, &mut buf, &[]);
         shared.ui_note(UiNote { midi: 60, velocity: 96.0, on: false });
-        // a parameter moved (including live physics model & Wave A morph/studio switches)
+        // a parameter moved (including live physics model, Wave A & Wave B ensemble/talkbox/hybrid switches)
         let moved = VoiceParams {
             breathy: 0.1 * round as f32,
             ring: 0.1 * round as f32,
-            glottis_model: round % 3,
+            glottis_model: round % 5,
             loss_model: round % 2,
             fricative_model: round % 2,
-            resonance_tuning: round % 2,
+            resonance_tuning: round % 3,
             tract_scale: 0.85 + 0.1 * round as f32,
             pharynx_warp: 0.85 + 0.08 * round as f32,
             belt: 0.2 * round as f32,
             growl: 0.2 * round as f32,
             throat_mic: 0.2 * round as f32,
+            syrinx_interval: -7.0 + 3.5 * round as f32,
+            talkbox: if round % 2 == 1 { 0.65 } else { 0.0 },
+            ensemble: round % 3,
+            ensemble_spread: 0.2 + 0.15 * round as f32,
             sing_pdc: round % 2 == 1,
             studio_mic: round % 2 == 0,
             mpe: round % 2 == 0,
             ..params()
         };
-        measured(&mut c, &moved, t, &mut buf, &[]);
+        measured(&mut c, &moved, t, &mut buf, &[Event::NoteOn { midi: 60, velocity: 96.0, channel: 1 }, Event::NoteOn { midi: 64, velocity: 96.0, channel: 2 }, Event::NoteOn { midi: 67, velocity: 96.0, channel: 3 }, Event::NoteOn { midi: 72, velocity: 96.0, channel: 4 }]);
+        measured(&mut c, &moved, t, &mut buf, &[Event::NoteOff { midi: 60 }, Event::NoteOff { midi: 64 }, Event::NoteOff { midi: 67 }, Event::NoteOff { midi: 72 }]);
+        // Bestiary mode: pre-built creature swap (`None -> Some -> Some -> None`), parameter update, call trigger, MIDI notes, and back
+        if let (Some(b1), Some(b2)) = (creatures.next(), creatures.next()) {
+            shared.send_creature(Some(b1));
+            shared.edit(|p| p.mode = Some(Mode::Bestiary));
+            shared.set_creature_param(0, 1800.0);
+            shared.trigger_creature_call(0, None, 1.0);
+            measured(&mut c, &params(), t, &mut buf, &[Event::NoteOn { midi: 62, velocity: 96.0, channel: 0 }]);
+            // Direct creature-to-creature swap (`Some -> Some`) on the audio thread
+            shared.send_creature(Some(b2));
+            measured(&mut c, &params(), t, &mut buf, &[Event::NoteOn { midi: 64, velocity: 96.0, channel: 0 }]);
+            shared.stop_creature_call();
+            measured(&mut c, &params(), t, &mut buf, &[Event::NoteOff { midi: 62 }, Event::NoteOff { midi: 64 }]);
+            shared.send_creature(None);
+            measured(&mut c, &params(), t, &mut buf, &[]);
+        }
         // Play mode and back
         shared.edit(|p| {
             p.mode = Some(Mode::Play);

@@ -922,6 +922,11 @@ impl AirwayNetwork {
         &self.noise
     }
 
+    /// Reseed aspiration and frication turbulence PRNG for uncorrelated multi-throat ensembles.
+    pub fn reseed(&mut self, seed: u32) {
+        self.rng = Rng::new(seed ^ 12345);
+    }
+
     // ---------------------------------------------------------------- per-sample step
 
     /// Advance one internal sample. Returns radiated pressure (arbitrary units ∝ dU_rad/dt).

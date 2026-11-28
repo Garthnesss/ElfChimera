@@ -145,6 +145,17 @@ impl SyrinxLabia {
         self.opening = open;
         open
     }
+
+    pub fn flush_tiny(&mut self) {
+        use crate::airway::network::tiny;
+        tiny(&mut self.gate_sm);
+        tiny(&mut self.opening);
+    }
+
+    pub fn denormal_states(&self) -> usize {
+        use crate::airway::network::is_denormal;
+        [self.x, self.y, self.gate_sm, self.opening].iter().filter(|x| is_denormal(**x)).count()
+    }
 }
 
 #[cfg(test)]

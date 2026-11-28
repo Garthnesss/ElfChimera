@@ -75,7 +75,7 @@ try {
 
   // ---- what the plugin shows
   const modes = await page.locator(".topbar [role=radiogroup] [role=radio], .topbar .segmented button").allTextContents();
-  check("Sing, Play, Speak and Beatbox are offered, and not Bestiary", modes.includes("Sing") && modes.includes("Play") && modes.includes("Speak") && modes.includes("Beatbox") && !modes.includes("Bestiary"), modes);
+  check("Sing, Play, Speak, Bestiary and Beatbox are all offered", modes.includes("Sing") && modes.includes("Play") && modes.includes("Speak") && modes.includes("Bestiary") && modes.includes("Beatbox"), modes);
   check("no start prompt: the voice is already running", (await page.locator(".start-prompt").count()) === 0);
   check("no link away from the plugin", (await page.locator(".repo-link").count()) === 0);
   check("no Web MIDI button", (await page.locator("button.midi").count()) === 0);
@@ -423,8 +423,15 @@ try {
   await until("a restore brings its beat", async () => /Your beat/.test(await pattern()) && /(^|\D)77\s*bpm/i.test(await tempoShown()) && (await page.locator(".seq-row").first().locator(".cell").count()) === 4);
   check("and its settings", !/\bon\b/.test((await beatChip("Follow").getAttribute("class")) ?? "") && !/\bon\b/.test((await beatChip("Mic FX").getAttribute("class")) ?? ""));
   await host("tempo", 120);
+  // ---- Bestiary in the plugin: creatures, calls, and live creature telemetry
+  await page.getByRole("radio", { name: /^bestiary$/i }).click();
+  await until("Rust is in Bestiary", async () => (await state()).settings.mode === "bestiary");
+  await page.locator(".s-gallery .specimen", { hasText: "Elephant" }).click();
+  await until("switching to Elephant updates project settings", async () => (await state()).settings.creature === "elephant");
+  await page.locator(".right-bestiary .act-call").first().click();
+  await until("creature telemetry reaches the page", () => page.evaluate(() => (window as never as { __chimeraEngine: { latestCreature: { t: { id: string; outRms: number } } | null } }).__chimeraEngine.latestCreature?.t.id === "elephant"));
   await page.getByRole("radio", { name: /^sing$/i }).click();
-  await until("and out of Beatbox", async () => (await state()).settings.mode === "sing");
+  await until("and out of Beatbox/Bestiary", async () => (await state()).settings.mode === "sing");
 
   // ---- the window's grip
   const grip = page.locator(".resize-grip");
