@@ -16,24 +16,24 @@ validator=$(find . -type f -name clap-validator -perm -u+x | head -1)
 # sample rates below 32 kHz, where the plugin is silent on purpose (the airway goes unstable)
 "$validator" validate --only-failed \
   -x 'state-reproducibility-.*' -x state-invalid-random -x process-varying-sample-rates \
-  "$bundled/CHIMERA.clap"
+  "$bundled/ElfChimera.clap"
 echo "::endgroup::"
 
 echo "::group::auval"
 # the registry takes a moment to notice a new component
 for _ in 1 2 3 4 5 6 7 8 9 10; do
-  auval -a | grep -q 'Voic Chma' && break
+  auval -a | grep -q 'ElCh ElfW' && break
   sleep 3
 done
-auval -a | grep 'Voic Chma' || { echo "the AU registry doesn't list CHIMERA"; exit 1; }
-auval -v aumu Voic Chma
+auval -a | grep 'ElCh ElfW' || { echo "the AU registry doesn't list ElfChimera"; exit 1; }
+auval -v aumu ElCh ElfW
 echo "::endgroup::"
 
 echo "::group::pluginval (VST3)"
 gh release download -R Tracktion/pluginval -p 'pluginval_macOS.zip'
 unzip -q pluginval_macOS.zip
 # --skip-gui-tests: host-test/run.sh below opens the editor in a real host
-./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate "$bundled/CHIMERA.vst3"
+./pluginval.app/Contents/MacOS/pluginval --strictness-level 5 --skip-gui-tests --validate "$bundled/ElfChimera.vst3"
 echo "::endgroup::"
 
 echo "::group::REAPER"

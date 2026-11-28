@@ -2,8 +2,8 @@
  * A release's SHA256SUMS and manifest.json, for whichever of the systems' archives are in the folder
  * (each made by its own job: macos/release.sh, linux/build.sh --package):
  *
- *   CHIMERA-macos.zip       a CHIMERA folder: CLAP, VST3, AU and a how-to
- *   CHIMERA-linux.tar.gz    a CHIMERA folder: CLAP, VST3, the licences and a how-to
+ *   ElfChimera-macos.zip       a ElfChimera folder: CLAP, VST3, AU and a how-to
+ *   ElfChimera-linux.tar.gz    a ElfChimera folder: CLAP, VST3, the licences and a how-to
  *
  * manifest.json is what an installer needs (public/install.sh, or another tool): the version, each
  * archive's address and checksum, and where each plugin in it goes. `schema` goes up only when a field
@@ -16,7 +16,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-const repo = "jamesondh/chimera-vocal-synth";
+const repo = "Garthnesss/ElfChimera";
 const args = process.argv.slice(2);
 const opt = (name: string) => {
   const i = args.indexOf(name);
@@ -42,23 +42,23 @@ const base = baseArg ?? `https://github.com/${repo}/releases/download/${tag}`;
 
 const systems = {
   macos: {
-    file: "CHIMERA-macos.zip",
+    file: "ElfChimera-macos.zip",
     minimum_system: "11.0",
     architectures: ["arm64", "x86_64"],
     bundles: [
-      { format: "clap", path: "CHIMERA/CHIMERA.clap", install: "~/Library/Audio/Plug-Ins/CLAP" },
-      { format: "vst3", path: "CHIMERA/CHIMERA.vst3", install: "~/Library/Audio/Plug-Ins/VST3" },
-      { format: "au", path: "CHIMERA/CHIMERA.component", install: "~/Library/Audio/Plug-Ins/Components" },
+      { format: "clap", path: "ElfChimera/ElfChimera.clap", install: "~/Library/Audio/Plug-Ins/CLAP" },
+      { format: "vst3", path: "ElfChimera/ElfChimera.vst3", install: "~/Library/Audio/Plug-Ins/VST3" },
+      { format: "au", path: "ElfChimera/ElfChimera.component", install: "~/Library/Audio/Plug-Ins/Components" },
     ],
   },
   linux: {
-    file: "CHIMERA-linux.tar.gz",
+    file: "ElfChimera-linux.tar.gz",
     // the newest glibc symbol the build needs: linux/ci.sh fails a build that needs a newer one
     minimum_glibc: "2.35",
     architectures: ["x86_64"],
     bundles: [
-      { format: "clap", path: "CHIMERA/CHIMERA.clap", install: "~/.clap" },
-      { format: "vst3", path: "CHIMERA/CHIMERA.vst3", install: "~/.vst3" },
+      { format: "clap", path: "ElfChimera/ElfChimera.clap", install: "~/.clap" },
+      { format: "vst3", path: "ElfChimera/ElfChimera.vst3", install: "~/.vst3" },
     ],
   },
 };
@@ -74,7 +74,7 @@ for (const [system, { file, ...rest }] of Object.entries(systems)) {
 }
 if (sums.length === 0) throw new Error(`no ${Object.values(systems).map((s) => s.file).join(" or ")} in ${dir}`);
 
-const manifest = { schema: 1, name: "CHIMERA", id: "com.github.jamesondh.chimera", version, homepage: "https://chimera.audio/plugin/", platforms };
+const manifest = { schema: 1, name: "ElfChimera", id: "com.elfworks.elfchimera", version, homepage: "https://github.com/Garthnesss/ElfChimera/releases", platforms };
 writeFileSync(join(dir, "SHA256SUMS"), sums.join(""));
 writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest, null, 2) + "\n");
 console.log(`manifest.json for ${version}: ${Object.keys(platforms).join(", ")}`);

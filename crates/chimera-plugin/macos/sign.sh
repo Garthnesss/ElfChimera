@@ -49,18 +49,18 @@ notarize)
     echo "not signed with a Developer ID, or no NOTARY_KEY_P8: not notarised"
     exit 0
   fi
-  bundles=(target/bundled/CHIMERA.clap target/bundled/CHIMERA.vst3 target/bundled/CHIMERA.component)
+  bundles=(target/bundled/ElfChimera.clap target/bundled/ElfChimera.vst3 target/bundled/ElfChimera.component)
   key="$tmp/notary.p8"
   trap 'rm -f "$key"' EXIT
   printf '%s\n' "$NOTARY_KEY_P8" > "$key"
   auth=(--key "$key" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER_ID")
 
-  rm -rf "$tmp/notarize" && mkdir -p "$tmp/notarize/CHIMERA"
-  cp -R "${bundles[@]}" "$tmp/notarize/CHIMERA/"
-  ditto -c -k --keepParent "$tmp/notarize/CHIMERA" "$tmp/notarize/CHIMERA.zip"
+  rm -rf "$tmp/notarize" && mkdir -p "$tmp/notarize/ElfChimera"
+  cp -R "${bundles[@]}" "$tmp/notarize/ElfChimera/"
+  ditto -c -k --keepParent "$tmp/notarize/ElfChimera" "$tmp/notarize/ElfChimera.zip"
 
   json="$tmp/notarize/result.json"
-  xcrun notarytool submit "$tmp/notarize/CHIMERA.zip" "${auth[@]}" \
+  xcrun notarytool submit "$tmp/notarize/ElfChimera.zip" "${auth[@]}" \
     --wait --timeout 30m --output-format json > "$json" || true
   cat "$json"; echo
   status=$(plutil -extract status raw -o - "$json" 2>/dev/null || echo "no result")

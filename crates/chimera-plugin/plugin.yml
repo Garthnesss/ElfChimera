@@ -78,14 +78,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos
-          path: out/release/CHIMERA-macos.zip
+          path: out/release/ElfChimera-macos.zip
           if-no-files-found: error
 
       - name: Package
         run: |
           mkdir -p out
           for b in clap vst3 component; do
-            ditto -c -k --keepParent "target/bundled/CHIMERA.$b" "out/CHIMERA.$b.zip"
+            ditto -c -k --keepParent "target/bundled/ElfChimera.$b" "out/ElfChimera.$b.zip"
           done
 
       - uses: actions/upload-artifact@v4
@@ -132,7 +132,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
-          path: out/release/CHIMERA-linux.tar.gz
+          path: out/release/ElfChimera-linux.tar.gz
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4

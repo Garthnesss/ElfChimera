@@ -46,7 +46,7 @@ chmod +x "$validator"
 # the same exclusions as macos/validate.sh, for the same reasons
 "$validator" validate --only-failed \
   -x 'state-reproducibility-.*' -x state-invalid-random -x process-varying-sample-rates \
-  "$PWD/target/bundled/CHIMERA.clap"
+  "$PWD/target/bundled/ElfChimera.clap"
 echo "::endgroup::"
 
 echo "::group::pluginval (VST3)"
@@ -54,7 +54,7 @@ gh release download -R Tracktion/pluginval -p 'pluginval_Linux.zip' -D "$tools/p
 (cd "$tools/pluginval" && unzip -q pluginval_Linux.zip)
 pluginval=$(find "$tools/pluginval" -type f -name pluginval | head -1)
 chmod +x "$pluginval"
-xvfb-run -a "$pluginval" --strictness-level 5 --skip-gui-tests --validate "$PWD/target/bundled/CHIMERA.vst3"
+xvfb-run -a "$pluginval" --strictness-level 5 --skip-gui-tests --validate "$PWD/target/bundled/ElfChimera.vst3"
 echo "::endgroup::"
 
 echo "::group::REAPER"
