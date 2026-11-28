@@ -1588,14 +1588,14 @@ button.primary.large {
 .enc-pages {
   display: flex;
   flex-direction: column;
-  padding: 2px 10px 10px;
-  gap: 4px;
+  padding: 2px 8px 6px;
+  gap: 3px;
 }
 
 .enc-tabs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 3px;
 }
 
 .screen-tools .chip {
@@ -1608,10 +1608,10 @@ button.primary.large {
   background: transparent;
   border: 1px solid var(--line-strong);
   color: var(--label);
-  padding: 4px 9px;
+  padding: 2px 5px;
   font-family: var(--font);
-  font-size: 12px;
-  letter-spacing: 0.08em;
+  font-size: 11px;
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   cursor: pointer;
 }
@@ -1630,6 +1630,7 @@ button.primary.large {
   flex: 1;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
   /* the row's encoders centred as a group, each from the top: labels and dials line up whatever
      their readouts take (a unit under its value) */
   align-content: center;
@@ -1671,6 +1672,16 @@ button.primary.large {
   cursor: ns-resize;
 }
 
+@media (max-width: 1240px) {
+  .in-plugin .enc-dial {
+    width: min(54px, 100%);
+  }
+  .in-plugin .enc-label {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+  }
+}
+
 .enc-dial svg {
   display: block;
   width: 100%;
@@ -1702,7 +1713,7 @@ button.primary.large {
 
 .enc-value {
   font-weight: 500;
-  font-size: 28px;
+  font-size: clamp(20px, 2.2vw, 28px);
   line-height: 1.05;
   letter-spacing: 0.02em;
   text-shadow: 0 0 2px var(--slot);

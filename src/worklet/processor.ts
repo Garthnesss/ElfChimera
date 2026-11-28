@@ -23,7 +23,7 @@ type Fn = (...a: number[]) => number;
 type Exports = { memory: WebAssembly.Memory } & Record<string, Fn>;
 
 const ARTIC_KEYS = CONTROL_KEYS.slice(0, 17);
-const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "glottisModel", "lossModel", "fricativeModel", "resonanceTuning", "tractScale", "pharynxWarp", "belt", "growl", "throatMic", "syrinxInterval", "talkbox"];
+const SOURCE_KEYS = ["f0", "glide", "pressure", "breathiness", "tension", "fry", "roughness", "vibratoDepth", "vibratoRate", "drift", "voiced", "brightness", "glottisModel", "lossModel", "fricativeModel", "resonanceTuning", "tractScale", "pharynxWarp", "belt", "growl", "throatMic", "syrinxInterval", "talkbox", "growlMode", "asymmetry", "overtoneFocus", "atmosphere", "wallMaterial", "ingressive", "voiceDna", "shadowPuppet"];
 /** gestures taken from one schedule message */
 const MAX_GESTURES = 4000;
 

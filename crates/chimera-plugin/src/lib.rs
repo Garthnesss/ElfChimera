@@ -125,6 +125,30 @@ pub struct ChimeraParams {
     /// stereo/anatomical detune & timing spread across ensemble throats
     #[id = "ensemble_spread"]
     pub ensemble_spread: FloatParam,
+    /// growl distortion regime: 0 Kargyraa, 1 Aryepiglottic, 2 Bifurcation, 3 Fry Scream
+    #[id = "growl_mode"]
+    pub growl_mode: FloatParam,
+    /// Steinecke & Herzel (1995) left-right vocal-fold asymmetry
+    #[id = "asymmetry"]
+    pub asymmetry: FloatParam,
+    /// Tuvan Sygyt harmonic overtone laser lock
+    #[id = "overtone_focus"]
+    pub overtone_focus: FloatParam,
+    /// atmosphere gas mixture (-1 SF6 demon gas .. 0 Air .. +1 Heliox)
+    #[id = "atmosphere"]
+    pub atmosphere: FloatParam,
+    /// throat wall material: 0 Flesh, 1 Bullfrog Sac, 2 Carved Bone, 3 Bronze Cyborg
+    #[id = "wall_material"]
+    pub wall_material: FloatParam,
+    /// ingressive ("inhaled") phonation: 0 Exhale, 1 Inhale
+    #[id = "ingressive"]
+    pub ingressive: FloatParam,
+    /// Character / Age "Voice DNA" macro (-1 Sprite .. 0 Stock .. +1 Cave Elder)
+    #[id = "voice_dna"]
+    pub voice_dna: FloatParam,
+    /// Wakita (1973) live sidechain mouth puppeteer mix
+    #[id = "shadow_puppet"]
+    pub shadow_puppet: FloatParam,
     /// pre-beat consonant lookahead (180 ms PDC) in Sing mode
     #[id = "sing_pdc"]
     pub sing_pdc: FloatParam,
@@ -196,6 +220,14 @@ impl Default for ChimeraParams {
             talkbox: percent("Talkbox", s.talkbox),
             ensemble: choice("Ensemble", 0, &["Solo", "Doubler", "SATB Choir"]),
             ensemble_spread: percent("Ensemble Spread", 0.45),
+            growl_mode: choice("Growl Mode", s.growl_mode, &["Kargyraa '01", "Aryepiglottic '04", "Bifurcation '95", "Fry Scream '96"]),
+            asymmetry: percent("Fold Asymmetry", s.asymmetry),
+            overtone_focus: percent("Sygyt Overtone", s.overtone_focus),
+            atmosphere: FloatParam::new("Atmosphere Gas", s.atmosphere as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_unit(" %").with_value_to_string(formatters::v2s_f32_percentage(0)).with_string_to_value(formatters::s2v_f32_percentage()),
+            wall_material: choice("Wall Material", s.wall_material, &["Flesh", "Bullfrog Sac", "Carved Bone", "Bronze Cyborg"]),
+            ingressive: choice("Airflow Direction", s.ingressive, &["Exhale", "Inhale"]),
+            voice_dna: FloatParam::new("Voice DNA", s.voice_dna as f32, FloatRange::Linear { min: -1.0, max: 1.0 }).with_unit(" %").with_value_to_string(formatters::v2s_f32_percentage(0)).with_string_to_value(formatters::s2v_f32_percentage()),
+            shadow_puppet: percent("Sidechain Puppet", s.shadow_puppet),
             sing_pdc: choice("Sing On-Beat PDC", 0, &["Live", "On-Beat 180ms"]),
             studio_mic: choice("Studio Mic FX", 0, &["Off", "On"]),
             stereo_width: percent("Stereo Width", 0.0),
@@ -233,6 +265,14 @@ impl ChimeraParams {
             talkbox: self.talkbox.value(),
             ensemble: self.ensemble.value().round().clamp(0.0, 2.0) as u8,
             ensemble_spread: self.ensemble_spread.value(),
+            growl_mode: self.growl_mode.value().round().clamp(0.0, 3.0) as u8,
+            asymmetry: self.asymmetry.value(),
+            overtone_focus: self.overtone_focus.value(),
+            atmosphere: self.atmosphere.value(),
+            wall_material: self.wall_material.value().round().clamp(0.0, 3.0) as u8,
+            ingressive: self.ingressive.value().round().clamp(0.0, 1.0) as u8,
+            voice_dna: self.voice_dna.value(),
+            shadow_puppet: self.shadow_puppet.value(),
             sing_pdc: self.sing_pdc.value() > 0.5,
             studio_mic: self.studio_mic.value() > 0.5,
             restart: self.restart.value(),

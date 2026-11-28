@@ -14,7 +14,7 @@ import { SpectrumView } from "./SpectrumView.tsx";
 import { Chip, Screen } from "./Screen.tsx";
 import { LangPick } from "./LangPick.tsx";
 import { EncoderPages } from "./Encoder.tsx";
-import { noteName, physicsEncoderPage } from "./VoiceControls.tsx";
+import { gritEncoderPage, noteName, physicsEncoderPage, xformEncoderPage } from "./VoiceControls.tsx";
 import type { InfoFn } from "./AnatomyView.tsx";
 
 /** epilarynx narrowing for the singer's ring (measured: +3 to +12 dB at 2.4–3.6 kHz, adult male) */
@@ -192,10 +192,13 @@ function SongControls() {
                   { label: "On-beat", value: singPdc ? 1 : 0, min: 0, max: 1, step: 1, onChange: (v: number) => setStudio({ singPdc: Math.round(v) > 0 }), format: (v: number) => (Math.round(v) > 0 ? { value: "PDC", unit: "180ms" } : { value: "LIVE", unit: "0ms" }) },
                   { label: "Mic FX", value: studioMic ? 1 : 0, min: 0, max: 1, step: 1, onChange: (v: number) => setStudio({ studioMic: Math.round(v) > 0 }), format: (v: number) => (Math.round(v) > 0 ? { value: "ON", unit: "Comp" } : { value: "OFF", unit: "Dry" }) },
                   { label: "Stereo", value: stereoWidth, min: 0, max: 1, onChange: (v: number) => setStudio({ stereoWidth: v }), format: pct },
+                  { label: "Puppet", value: source.shadowPuppet, min: 0, max: 1, onChange: (v: number) => setSource({ shadowPuppet: v }), format: pct },
                 ],
               },
             ]
           : []),
+        gritEncoderPage(source, setSource),
+        xformEncoderPage(source, setSource),
         physicsEncoderPage(source, setSource),
       ]}
     />

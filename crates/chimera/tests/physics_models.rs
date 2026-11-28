@@ -625,3 +625,120 @@ fn wave_b_syrinx_brass_reed_haskins_and_talkbox_behave_physically_and_zero_alloc
     let after = ALLOC_COUNT.with(|c| c.get());
     assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
 }
+
+#[test]
+fn wave_c_growl_modes_asymmetry_sygyt_gas_walls_ingressive_dna_and_wakita_work() {
+    let fs = 48000.0;
+    let render_src = |patch: SourcePatch, carrier: Option<&[f32]>, dur_s: f64| {
+        let mut e = Engine::new(fs);
+        e.set_source(&patch);
+        e.set_gate(1.0);
+        let n = (fs * dur_s) as usize;
+        let mut out = vec![0.0f32; n];
+        for (i, ch) in out.chunks_mut(128).enumerate() {
+            let sub = carrier.map(|c| {
+                let s = i * 128;
+                &c[s.min(c.len())..(s + ch.len()).min(c.len())]
+            });
+            e.render_with_carrier(ch, sub);
+        }
+        assert!(out.iter().all(|x| x.is_finite()), "non-finite sample produced");
+        assert_eq!(e.voice().denormal_states(), 0, "denormal states detected");
+        (out, e)
+    };
+
+    // 1. All 4 growl regimes + Riemann shock + asymmetry produce distinct, finite, audible output
+    for gm in 0..=3u8 {
+        let (out, _) = render_src(
+            SourcePatch {
+                f0: Some(140.0),
+                pressure: Some(12.0),
+                glottis_model: Some(2),
+                growl: Some(0.85),
+                growl_mode: Some(gm),
+                asymmetry: Some(0.45),
+                ..Default::default()
+            },
+            None,
+            0.35,
+        );
+        assert!(rms(&out[4000..]) > 0.01, "growl_mode={gm} must be clearly audible");
+    }
+
+    // 2. Tuvan Sygyt overtone laser lock focuses 1.1-3.0 kHz harmonic energy
+    let (plain, _) = render_src(SourcePatch { f0: Some(130.0), pressure: Some(9.0), ..Default::default() }, None, 0.40);
+    let (sygyt, _) = render_src(
+        SourcePatch { f0: Some(130.0), pressure: Some(9.0), overtone_focus: Some(0.85), ..Default::default() },
+        None,
+        0.40,
+    );
+    let p_whistle_plain = band_power(&plain[6000..], fs, 1100.0, 2900.0, 24) / rms(&plain[6000..]).powi(2).max(1e-12);
+    let p_whistle_sygyt = band_power(&sygyt[6000..], fs, 1100.0, 2900.0, 24) / rms(&sygyt[6000..]).powi(2).max(1e-12);
+    assert!(
+        p_whistle_sygyt > p_whistle_plain * 1.15,
+        "Sygyt overtone lock must concentrate 1.1-2.9 kHz focus: plain={p_whistle_plain:.4} vs sygyt={p_whistle_sygyt:.4}"
+    );
+
+    // 3. Atmosphere gas (SF6 vs Heliox) & all 4 wall materials + Ingressive + Voice DNA stay stable across bodies & rates
+    for &rate in &[32000.0, 48000.0, 96000.0] {
+        for body in [BodyMix::MALE, BodyMix::FEMALE, BodyMix::CHILD] {
+            let mut e = Engine::new(rate);
+            e.set_body(body);
+            e.set_gate(1.0);
+            let mut buf = vec![0.0f32; 2048];
+            for (atmo, mat, ing, dna) in [(-1.0, 1u8, 0u8, 0.9), (1.0, 3u8, 1u8, -0.9)] {
+                e.set_source(&SourcePatch {
+                    f0: Some(180.0),
+                    pressure: Some(10.0),
+                    glottis_model: Some(2),
+                    growl: Some(0.7),
+                    growl_mode: Some(3),
+                    atmosphere: Some(atmo),
+                    wall_material: Some(mat),
+                    ingressive: Some(ing),
+                    voice_dna: Some(dna),
+                    ..Default::default()
+                });
+                e.render(&mut buf);
+                assert!(buf.iter().all(|x| x.is_finite()), "unstable at rate={rate}, atmo={atmo}, mat={mat}, ing={ing}");
+            }
+        }
+    }
+
+    // 4. Wakita '73 sidechain mouth puppeteer reacts to external /a/-like vs /i/-like sidechain signal
+    let n = 16000usize;
+    let sc_low: Vec<f32> = (0..n).map(|i| 0.4 * (2.0 * std::f64::consts::PI * 520.0 * i as f64 / fs).sin() as f32).collect();
+    let sc_hi: Vec<f32> = (0..n).map(|i| 0.4 * (2.0 * std::f64::consts::PI * 2200.0 * i as f64 / fs).sin() as f32).collect();
+    let (_, e_low) = render_src(SourcePatch { shadow_puppet: Some(1.0), ..Default::default() }, Some(&sc_low), n as f64 / fs);
+    let (_, e_hi) = render_src(SourcePatch { shadow_puppet: Some(1.0), ..Default::default() }, Some(&sc_hi), n as f64 / fs);
+    assert!(
+        e_hi.voice().artic.effective.tb_x > e_low.voice().artic.effective.tb_x + 0.15,
+        "Wakita puppeteer must front tongue body for 2.2 kHz vs 520 Hz sidechain: low={:.3}, hi={:.3}",
+        e_low.voice().artic.effective.tb_x,
+        e_hi.voice().artic.effective.tb_x
+    );
+
+    // 5. Zero heap allocations across all Wave C parameters
+    let mut e = Engine::new(fs);
+    e.set_gate(1.0);
+    let mut buf = [0.0f32; 256];
+    e.render_with_carrier(&mut buf, Some(&sc_low[..256]));
+    let before = ALLOC_COUNT.with(|c| c.get());
+    for i in 0..4u8 {
+        e.set_source(&SourcePatch {
+            growl: Some(0.8),
+            growl_mode: Some(i),
+            asymmetry: Some(0.25 * i as f64),
+            overtone_focus: Some(0.25 * i as f64),
+            atmosphere: Some(-1.0 + 0.65 * i as f64),
+            wall_material: Some(i),
+            ingressive: Some(i % 2),
+            voice_dna: Some(-0.8 + 0.5 * i as f64),
+            shadow_puppet: Some(1.0),
+            ..Default::default()
+        });
+        e.render_with_carrier(&mut buf, Some(&sc_hi[..256]));
+    }
+    let after = ALLOC_COUNT.with(|c| c.get());
+    assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0));
+}

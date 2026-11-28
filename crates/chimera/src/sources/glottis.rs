@@ -80,6 +80,10 @@ pub struct GlottisParams {
     /// bifurcation 0..1: a logistic map drives per-cycle period and amplitude. Rising values walk
     /// through period doubling (subharmonics, ~0.3), period four (~0.55) into deterministic chaos (>0.62).
     pub chaos: f64,
+    /// Steinecke & Herzel (1995) left-right fold stiffness/mass asymmetry `0..1` (0 = symmetric).
+    pub asymmetry: f64,
+    /// Ingressive ("inhaled") phonation: reverses transglottal pressure sensing and mucosal wave order.
+    pub ingressive: bool,
 }
 
 pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
@@ -102,6 +106,8 @@ pub const DEFAULT_GLOTTIS: GlottisParams = GlottisParams {
     diplophonia: 0.0,
     closure: 0.0,
     chaos: 0.0,
+    asymmetry: 0.0,
+    ingressive: false,
 };
 
 #[derive(Clone, Debug)]
@@ -109,6 +115,7 @@ pub struct ParametricGlottis {
     pub fs: f64,
     pub params: GlottisParams,
     phase: f64,
+    phase_r: f64,
     cycle_amp: f64,
     cycle_period_scale: f64,
     cycle_index: u64,
@@ -146,6 +153,7 @@ impl ParametricGlottis {
             fs,
             params: DEFAULT_GLOTTIS,
             phase: 0.0,
+            phase_r: 0.0,
             cycle_amp: 1.0,
             cycle_period_scale: 1.0,
             cycle_index: 0,
@@ -174,6 +182,7 @@ impl ParametricGlottis {
     /// Reset phase etc.
     pub fn reset(&mut self) {
         self.phase = 0.0;
+        self.phase_r = 0.0;
         self.voicing_sm = 0.0;
         self.dp_sm = 0.0;
     }
@@ -202,7 +211,8 @@ impl ParametricGlottis {
     #[inline]
     pub fn next(&mut self, dp: f64) -> f64 {
         let p = self.params;
-        self.dp_sm += self.dp_coef * (dp - self.dp_sm);
+        let dp_eff = if p.ingressive { -dp } else { dp };
+        self.dp_sm += self.dp_coef * (dp_eff - self.dp_sm);
 
         // drift and vibrato evaluated at a decimated rate (pitch modulation is slow)
         self.drift_counter -= 1;
@@ -224,7 +234,8 @@ impl ParametricGlottis {
         self.f0_now = f0;
 
         // voicing gate: pressure above threshold, adduction sufficient, not forcibly closed
-        let pressure_gate = smoothstep(self.threshold * 0.8, self.threshold * 1.6, self.dp_sm);
+        let thr = if p.ingressive { 1.18 * self.threshold } else { self.threshold };
+        let pressure_gate = smoothstep(thr * 0.8, thr * 1.6, self.dp_sm);
         let adduct_gate = 1.0 - smoothstep(0.08, 0.22, self.static_sm - p.chink);
         let target = pressure_gate * adduct_gate * (1.0 - self.closure_sm);
         self.voicing_sm += self.voice_coef * (target - self.voicing_sm);
@@ -248,7 +259,8 @@ impl ParametricGlottis {
                 chaos_p = 0.45 * p.chaos * dev;
                 chaos_a = 1.1 * p.chaos * dev;
             }
-            self.cycle_period_scale = 1.0 + p.jitter * self.rng.gauss() + p.diplophonia * 0.08 * alt + chaos_p;
+            let jit = p.jitter + if p.ingressive { 0.006 } else { 0.0 };
+            self.cycle_period_scale = 1.0 + jit * self.rng.gauss() + p.diplophonia * 0.08 * alt + chaos_p;
             self.cycle_period_scale = clamp(self.cycle_period_scale, 0.55, 1.8);
             self.cycle_amp = js_max(0.12, 1.0 + p.shimmer * self.rng.gauss() - p.diplophonia * 0.35 * (if alt > 0.0 { 1.0 } else { 0.0 }) + chaos_a);
         }
@@ -267,13 +279,29 @@ impl ParametricGlottis {
         if p.fry > 0.0 {
             oq = oq * (1.0 - p.fry) + 0.28 * p.fry;
         }
+        let skew_eff = if p.ingressive { clamp(p.skew + 0.12, 0.40, 0.92) } else { p.skew };
         let pulse_fn = if p.model == GlottisModel::FantLf { shape_fant_lf } else { shape };
-        let mut pulse = pulse_fn(self.phase, oq, p.skew, p.closure_sharpness);
+        let mut pulse = pulse_fn(self.phase, oq, skew_eff, p.closure_sharpness);
+        if p.asymmetry > 1e-6 {
+            let asym = clamp(p.asymmetry, 0.0, 1.0);
+            let f0_r = f0 * (1.0 - 0.43 * asym);
+            let k_sync = (1.0 - 0.85 * asym) * 0.018;
+            self.phase_r += (f0_r / self.fs) + k_sync * sin(TAU * (self.phase - self.phase_r));
+            if self.phase_r >= 1.0 {
+                self.phase_r -= 1.0;
+            } else if self.phase_r < 0.0 {
+                self.phase_r += 1.0;
+            }
+            let pulse_r = pulse_fn(self.phase_r, oq, skew_eff, p.closure_sharpness);
+            pulse = 0.5 * (pulse + (1.0 - 0.25 * asym) * pulse_r);
+        } else {
+            self.phase_r = self.phase;
+        }
         if p.fry > 0.3 {
             // second, weaker pulse shortly after the first (double pulsing typical of fry)
             let ph2 = self.phase - 0.38;
             if ph2 > 0.0 {
-                pulse += 0.55 * smoothstep(0.3, 0.8, p.fry) * pulse_fn(ph2, oq * 0.8, p.skew, p.closure_sharpness);
+                pulse += 0.55 * smoothstep(0.3, 0.8, p.fry) * pulse_fn(ph2, oq * 0.8, skew_eff, p.closure_sharpness);
             }
         }
         let effort_scale = 0.45 + 0.75 * p.effort;

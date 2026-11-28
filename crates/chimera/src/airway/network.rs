@@ -16,8 +16,35 @@
 //!
 //! Real time: `step()` and the control-rate setters allocate nothing.
 
-use crate::math::{PI, Rng, cbrt, exp, js_max, js_min, sqrt};
+use crate::math::{PI, Rng, cbrt, clamp, exp, js_max, js_min, sqrt};
 use crate::physics::{C_SOUND, MU, NU, RE_CRIT, RHO, RHO_C2, WallParams};
+
+/// Selectable vocal-tract wall material physics (2nd-order mechanical tissue parameters).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u8)]
+pub enum WallMaterial {
+    /// Ishizaka, French & Flanagan (1975) natural cheek/neck tissue.
+    #[default]
+    Flesh = 0,
+    /// Hyper-compliant, low-damping amphibian gular sac.
+    BullfrogSac = 1,
+    /// High-stiffness, crisp resonant skull/mask wall.
+    CarvedBone = 2,
+    /// Low-loss, ringing metallic android/bronze resonator.
+    BronzeCyborg = 3,
+}
+
+impl WallMaterial {
+    #[inline]
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => WallMaterial::BullfrogSac,
+            2 => WallMaterial::CarvedBone,
+            3 => WallMaterial::BronzeCyborg,
+            _ => WallMaterial::Flesh,
+        }
+    }
+}
 
 /// Selectable airway boundary-layer attenuation model.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -314,9 +341,13 @@ pub struct AirwayNetwork {
     wall_m: Vec<f64>,
     wall_r: Vec<f64>,
     wall_k: Vec<f64>,
+    wall_m_base: Vec<f64>,
+    wall_r_base: Vec<f64>,
+    wall_k_base: Vec<f64>,
     /// perimeter factor·2√π (multiply by √A·Δ for wall area)
     wall_perim: Vec<f64>,
     wall_rad: Vec<f64>,
+    wall_rad_base: Vec<f64>,
     has_wall: Vec<bool>,
     pub wall_y: Vec<f64>,
     wall_v: Vec<f64>,
@@ -378,6 +409,16 @@ pub struct AirwayNetwork {
     pub viscous_omega: f64,
     /// boundary-layer loss model (Stock frozen 700 Hz vs Kirchhoff–Sondhi √ω visco-thermal)
     pub loss_model: LossModel,
+    /// active wall material preset (`Flesh`, `BullfrogSac`, `CarvedBone`, `BronzeCyborg`)
+    pub wall_material: WallMaterial,
+    /// gas density multiplier (1.0 = air; >1 = SF6 heavy demon gas; <1 = Heliox)
+    pub gas_rho_scale: f64,
+    /// gas sound-speed multiplier (clamped <= 1.0 to preserve FDTD Courant stability)
+    pub gas_c_scale: f64,
+    /// radiation inertance multiplier (scales open-end mass loading in Heliox)
+    pub rad_inertance_scale: f64,
+    /// Riemann nonlinear wave-steepening shock factor (0..1; softens compliance on p < 0)
+    pub nonlinear_shock: f64,
     p_therm_lp: Vec<f64>,
     visc_lp_coef: f64,
     therm_lp_coef: f64,
@@ -443,8 +484,12 @@ impl AirwayNetwork {
             wall_m: Vec::new(),
             wall_r: Vec::new(),
             wall_k: Vec::new(),
+            wall_m_base: Vec::new(),
+            wall_r_base: Vec::new(),
+            wall_k_base: Vec::new(),
             wall_perim: Vec::new(),
             wall_rad: Vec::new(),
+            wall_rad_base: Vec::new(),
             has_wall: Vec::new(),
             wall_y: Vec::new(),
             wall_v: Vec::new(),
@@ -490,6 +535,11 @@ impl AirwayNetwork {
             viscous_scale: 1.0,
             viscous_omega: 2.0 * PI * 700.0,
             loss_model: LossModel::Stock,
+            wall_material: WallMaterial::Flesh,
+            gas_rho_scale: 1.0,
+            gas_c_scale: 1.0,
+            rad_inertance_scale: 1.0,
+            nonlinear_shock: 0.0,
             p_therm_lp: Vec::new(),
             visc_lp_coef: 1.0 - exp((-2.0 * PI * 1400.0) / fs),
             therm_lp_coef: 1.0 - exp((-2.0 * PI * 80.0) / fs),
@@ -597,8 +647,12 @@ impl AirwayNetwork {
         self.wall_m = zf(n);
         self.wall_r = zf(n);
         self.wall_k = zf(n);
+        self.wall_m_base = zf(n);
+        self.wall_r_base = zf(n);
+        self.wall_k_base = zf(n);
         self.wall_perim = zf(n);
         self.wall_rad = zf(n);
+        self.wall_rad_base = zf(n);
         self.has_wall = vec![false; n];
         self.wall_y = zf(n);
         self.wall_v = zf(n);
@@ -629,9 +683,13 @@ impl AirwayNetwork {
                     self.wall_m[k] = w.mass;
                     self.wall_r[k] = w.resistance;
                     self.wall_k[k] = w.stiffness;
+                    self.wall_m_base[k] = w.mass;
+                    self.wall_r_base[k] = w.resistance;
+                    self.wall_k_base[k] = w.stiffness;
                 }
                 self.wall_perim[k] = spec.perimeter_factor * 2.0 * sqrt(PI);
                 self.wall_rad[k] = spec.wall_radiation;
+                self.wall_rad_base[k] = spec.wall_radiation;
             }
         }
         for &k in &self.pending_fixed {
@@ -927,6 +985,28 @@ impl AirwayNetwork {
         self.rng = Rng::new(seed ^ 12345);
     }
 
+    /// Update per-node 2nd-order mechanical wall properties in place (zero heap allocations).
+    pub fn set_wall_material(&mut self, mat: WallMaterial) {
+        if mat == self.wall_material {
+            return;
+        }
+        self.wall_material = mat;
+        let (ms, rs, ks, rads) = match mat {
+            WallMaterial::Flesh => (1.0, 1.0, 1.0, 1.0),
+            WallMaterial::BullfrogSac => (0.55, 0.22, 0.18, 3.2),
+            WallMaterial::CarvedBone => (0.42, 0.16, 2.8, 2.4),
+            WallMaterial::BronzeCyborg => (0.22, 0.04, 12.0, 4.2),
+        };
+        for k in 0..self.n_nodes {
+            if self.has_wall[k] {
+                self.wall_m[k] = self.wall_m_base[k] * ms;
+                self.wall_r[k] = self.wall_r_base[k] * rs;
+                self.wall_k[k] = self.wall_k_base[k] * ks;
+            }
+            self.wall_rad[k] = self.wall_rad_base[k] * rads;
+        }
+    }
+
     // ---------------------------------------------------------------- per-sample step
 
     /// Advance one internal sample. Returns radiated pressure (arbitrary units ∝ dU_rad/dt).
@@ -1027,9 +1107,15 @@ impl AirwayNetwork {
         }
 
         // 3) branches
-        let visc = sqrt((RHO * MU * self.viscous_omega) / 2.0) * self.viscous_scale;
+        let gas_active = (self.gas_rho_scale - 1.0).abs() > 1e-6
+            || (self.gas_c_scale - 1.0).abs() > 1e-6
+            || (self.rad_inertance_scale - 1.0).abs() > 1e-6
+            || self.nonlinear_shock > 1e-6;
+        let rho_eff = if gas_active { RHO * self.gas_rho_scale } else { RHO };
+        let c_scale = if gas_active { clamp(self.gas_c_scale, 0.45, 1.0) } else { 1.0 };
+        let visc = sqrt((rho_eff * MU * self.viscous_omega) / 2.0) * self.viscous_scale;
         let closed = self.closed_area;
-        let half_rho = 0.5 * RHO;
+        let half_rho = 0.5 * rho_eff;
         let enable_energy_safe = self.energy_safe;
         let symmetric = self.symmetric_kinetic;
         let kirchhoff = self.loss_model == LossModel::Kirchhoff87;
@@ -1114,7 +1200,7 @@ impl AirwayNetwork {
                     }
                     let ip = 1.0 / ap;
                     let len = port_len[j];
-                    let mut ll = RHO * len * ip;
+                    let mut ll = rho_eff * len * ip;
                     if port_half[j] {
                         ll += half_rho * (half_l[a] + half_l[b]);
                     }
@@ -1193,8 +1279,11 @@ impl AirwayNetwork {
         let t2 = t * t;
         let mut rad_total = wall_rad_sum;
         let cl = self.closed_area;
+        let rho_c2_eff = if gas_active { RHO_C2 * self.gas_rho_scale * c_scale * c_scale } else { RHO_C2 };
+        let shock = self.nonlinear_shock;
+        let rad_l_scale = if gas_active { self.rad_inertance_scale } else { 1.0 };
         // Kirchhoff (1868) / Fant (1960) wall heat-conduction shunt factor: (γ − 1)/(ρc²)·√(ω_th·ν/(2·Pr))
-        let therm_unit = if kirchhoff { (0.4 / RHO_C2) * sqrt((2.0 * PI * 1800.0 * NU) / 1.42) } else { 0.0 };
+        let therm_unit = if kirchhoff { (0.4 / rho_c2_eff) * sqrt((2.0 * PI * 1800.0 * NU) / 1.42) } else { 0.0 };
         let therm_lp_c = self.therm_lp_coef;
         for k in 0..n {
             if self.fixed[k] {
@@ -1233,7 +1322,13 @@ impl AirwayNetwork {
                 }
                 continue;
             }
-            let mut c = self.vol[k] / RHO_C2;
+            let mut c = self.vol[k] / rho_c2_eff;
+            if shock > 1e-6 && self.p[k] < 0.0 {
+                // Riemann nonlinear rarefaction wave-steepening: negative half-cycles soften compliance
+                // so local wave speed drops and wave crests outrun troughs into brassy shock harmonics,
+                // while strictly decreasing the local Courant number.
+                c *= 1.0 + 0.75 * shock * clamp(-self.p[k] / 28000.0, 0.0, 0.90);
+            }
             // junction stability: local breathing mode ω² ≈ ΣL⁻¹/C must satisfy T²ω² ≤ 2.4
             if (self.is_junction[k] || (sub_on && self.gated_junction[k])) && self.enable_junction_floor {
                 let c_min = (t2 * self.inv_lsum[k]) / 2.4;
@@ -1261,8 +1356,8 @@ impl AirwayNetwork {
             } else {
                 let r = r as usize;
                 let a = if self.area[k] > 1e-4 { self.area[k] } else { 1e-4 };
-                let lr = (8.0 * RHO) / (3.0 * PI * sqrt(PI * a));
-                let rr = (128.0 * RHO * C_SOUND) / (9.0 * PI * PI * a);
+                let lr = ((8.0 * rho_eff) / (3.0 * PI * sqrt(PI * a))) * rad_l_scale;
+                let rr = (128.0 * rho_eff * C_SOUND * c_scale) / (9.0 * PI * PI * a);
                 let p_old = self.p[k];
                 // energy-safe: when the radiation inertance grows (aperture closing) conserve momentum
                 let lp = self.rad_l_prev[r];

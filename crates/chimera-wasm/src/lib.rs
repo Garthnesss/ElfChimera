@@ -237,7 +237,8 @@ pub unsafe extern "C" fn engine_set_artic(h: *mut Handle, tip_free: u32) {
 /// Source values in the value area, in this order (NaN: unchanged): f0, glide, pressure,
 /// breathiness, tension, fry, roughness, vibratoDepth, vibratoRate, drift, voiced (0/1),
 /// brightness, glottisModel (0..4), lossModel (0..1), fricativeModel (0..1), resonanceTuning (0..2),
-/// tractScale, pharynxWarp, belt, growl, throatMic, syrinxInterval, talkbox.
+/// tractScale, pharynxWarp, belt, growl, throatMic, syrinxInterval, talkbox, growlMode (0..3),
+/// asymmetry, overtoneFocus, atmosphere, wallMaterial (0..3), ingressive (0..1), voiceDna, shadowPuppet.
 ///
 /// # Safety
 /// `h` must be a live handle.
@@ -269,6 +270,14 @@ pub unsafe extern "C" fn engine_set_source(h: *mut Handle) {
         throat_mic: opt(v[20]),
         syrinx_interval: opt(v[21]),
         talkbox: opt(v[22]),
+        growl_mode: opt(v[23]).map(|x| x.round().clamp(0.0, 3.0) as u8),
+        asymmetry: opt(v[24]),
+        overtone_focus: opt(v[25]),
+        atmosphere: opt(v[26]),
+        wall_material: opt(v[27]).map(|x| x.round().clamp(0.0, 3.0) as u8),
+        ingressive: opt(v[28]).map(|x| x.round().clamp(0.0, 1.0) as u8),
+        voice_dna: opt(v[29]),
+        shadow_puppet: opt(v[30]),
     };
     h.engine.set_source(&p);
 }

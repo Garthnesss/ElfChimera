@@ -37,6 +37,14 @@ fn params() -> VoiceParams {
         talkbox: 0.0,
         ensemble: 0,
         ensemble_spread: 0.45,
+        growl_mode: 0,
+        asymmetry: 0.0,
+        overtone_focus: 0.0,
+        atmosphere: 0.0,
+        wall_material: 0,
+        ingressive: 0,
+        voice_dna: 0.0,
+        shadow_puppet: 0.0,
         sing_pdc: false,
         studio_mic: false,
         restart: true,
@@ -1572,7 +1580,19 @@ fn wave_b_doubler_satb_choir_sidechain_talkbox_and_bestiary_work() {
     assert!(body_str.contains(r#""id":"elephant""#), "expected elephant CreatureTelemetry from /ctele, got {body_str}");
     let _ = PreparedCreature::build;
 
-    // 5. Real-time CPU load measurement across Solo (1 throat), Doubler (2 throats), and SATB Choir (4 throats) at 48 kHz & 96 kHz
+    // 5. Wave C: Wakita sidechain mouth puppeteer (`shadow_puppet = 1.0`, `talkbox = 0.0`) drives Core mouth & gate
+    let shared_w = Shared::default();
+    let mut cw = core(&shared_w);
+    let wp = VoiceParams { shadow_puppet: 1.0, growl: 0.7, growl_mode: 1, atmosphere: -0.6, wall_material: 2, ..params() };
+    let sc_puppet: Vec<f32> = (0..8192).map(|i| 0.45 * (2.0 * std::f64::consts::PI * 520.0 * i as f64 / FS).sin() as f32).collect();
+    let mut w_out = vec![0.0f32; 8192];
+    cw.begin_block(&wp, Transport::default(), &shared_w);
+    cw.event(on(52));
+    cw.render_with_carrier(&mut w_out, Some(&sc_puppet));
+    cw.end_block(w_out.len(), &shared_w);
+    assert!(rms_fn(&w_out[2048..]) > 0.005, "Wave C Wakita puppeteer + Aryepiglottic growl must render audible sound");
+
+    // 6. Real-time CPU load measurement across Solo (1 throat), Doubler (2 throats), and SATB Choir (4 throats) at 48 kHz & 96 kHz
     for sr in [48_000.0f64, 96_000.0] {
         for (label, ens, notes) in [("Solo", 0u8, &[60u8][..]), ("Doubler", 1, &[60][..]), ("SATB-4", 2, &[48, 55, 64, 72][..])] {
             let sh = Shared::default();

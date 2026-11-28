@@ -3,19 +3,20 @@
 //! AudioWorklet, a DAW's audio thread) and offline, sample for sample.
 
 use super::human_airway::{FricativeModel, HumanAirway, ResonanceTuning};
+use super::wakita::WakitaFollower;
 use crate::airway::decimator::Decimator;
-use crate::airway::network::LossModel;
+use crate::airway::network::{LossModel, WallMaterial};
 use crate::anatomy::geom::Vec2;
 use crate::anatomy::human::{ArticKey, ArticPatch, BODY_MALE, HumanBody, N_ARTIC};
 use crate::control::articulators::ArticulatorBank;
 use crate::control::score::{Blended, ControlKey, Gesture, GestureScore, Label, N_CONTROL};
-use crate::math::{PI, clamp, exp, js_max, js_min, js_sign, js_trunc_i32, pow, sqrt, tanh};
+use crate::math::{PI, clamp, exp, js_max, js_min, js_sign, js_trunc_i32, pow, sin, sqrt, tanh};
 use crate::physics::CM_H2O;
 use crate::sources::glottis::GlottisModel;
 use crate::sources::syrinx::SyrinxLabia;
 use crate::sources::two_mass::TwoMassGlottis;
 use crate::sources::valves::LipReed;
-use crate::sources::ventricular::VentricularValve;
+use crate::sources::ventricular::{GrowlMode, VentricularValve};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -79,6 +80,30 @@ pub struct VoiceSource {
     /// Heil 1973 physical talkbox carrier mix (0 = normal glottis, 1 = external sidechain / PolyBLEP hose driver)
     #[serde(default)]
     pub talkbox: f64,
+    /// Growl distortion regime: 0 Kargyraa '01, 1 Aryepiglottic '04, 2 Bifurcation '95, 3 Fry Scream '96
+    #[serde(default)]
+    pub growl_mode: u8,
+    /// Steinecke & Herzel (1995) left-right vocal-fold asymmetry (0..1)
+    #[serde(default)]
+    pub asymmetry: f64,
+    /// Tuvan Sygyt harmonic overtone laser lock (0..1)
+    #[serde(default)]
+    pub overtone_focus: f64,
+    /// Atmosphere gas mixture (-1 = SF6 heavy demon gas, 0 = Air, +1 = Heliox)
+    #[serde(default)]
+    pub atmosphere: f64,
+    /// Throat wall material (0 Flesh, 1 Bullfrog Sac, 2 Carved Bone, 3 Bronze Cyborg)
+    #[serde(default)]
+    pub wall_material: u8,
+    /// Ingressive ("inhaled") phonation (0 = Exhale, 1 = Inhale)
+    #[serde(default)]
+    pub ingressive: u8,
+    /// Character / Age "Voice DNA" macro (-1 = Sprite/Child .. 0 = Stock .. +1 = Cave Elder)
+    #[serde(default)]
+    pub voice_dna: f64,
+    /// Wakita (1973) live sidechain mouth puppeteer mix (0..1)
+    #[serde(default)]
+    pub shadow_puppet: f64,
 }
 
 fn default_brightness() -> f64 {
@@ -115,6 +140,14 @@ pub const DEFAULT_SOURCE: VoiceSource = VoiceSource {
     throat_mic: 0.0,
     syrinx_interval: 0.0,
     talkbox: 0.0,
+    growl_mode: 0,
+    asymmetry: 0.0,
+    overtone_focus: 0.0,
+    atmosphere: 0.0,
+    wall_material: 0,
+    ingressive: 0,
+    voice_dna: 0.0,
+    shadow_puppet: 0.0,
 };
 
 /// Vocal effort from the lung pressure (cmH₂O). The folds read 0.8 less than the lungs while the
@@ -174,6 +207,22 @@ pub struct SourcePatch {
     pub syrinx_interval: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub talkbox: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub growl_mode: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub asymmetry: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overtone_focus: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub atmosphere: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub wall_material: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ingressive: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_dna: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shadow_puppet: Option<f64>,
 }
 
 impl SourcePatch {
@@ -185,13 +234,13 @@ impl SourcePatch {
         macro_rules! set {
             ($($f:ident),*) => { $( if let Some(x) = self.$f { s.$f = x; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic, syrinx_interval, talkbox);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic, syrinx_interval, talkbox, growl_mode, asymmetry, overtone_focus, atmosphere, wall_material, ingressive, voice_dna, shadow_puppet);
     }
     pub fn merge(&mut self, o: &SourcePatch) {
         macro_rules! set {
             ($($f:ident),*) => { $( if o.$f.is_some() { self.$f = o.$f; } )* };
         }
-        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic, syrinx_interval, talkbox);
+        set!(f0, glide, pressure, breathiness, tension, fry, roughness, vibrato_depth, vibrato_rate, drift, voiced, brightness, glottis_model, loss_model, fricative_model, resonance_tuning, tract_scale, pharynx_warp, belt, growl, throat_mic, syrinx_interval, talkbox, growl_mode, asymmetry, overtone_focus, atmosphere, wall_material, ingressive, voice_dna, shadow_puppet);
     }
     pub fn from_source(s: &VoiceSource) -> Self {
         SourcePatch {
@@ -218,6 +267,14 @@ impl SourcePatch {
             throat_mic: Some(s.throat_mic),
             syrinx_interval: Some(s.syrinx_interval),
             talkbox: Some(s.talkbox),
+            growl_mode: Some(s.growl_mode),
+            asymmetry: Some(s.asymmetry),
+            overtone_focus: Some(s.overtone_focus),
+            atmosphere: Some(s.atmosphere),
+            wall_material: Some(s.wall_material),
+            ingressive: Some(s.ingressive),
+            voice_dna: Some(s.voice_dna),
+            shadow_puppet: Some(s.shadow_puppet),
         }
     }
 }
@@ -309,10 +366,12 @@ pub struct HumanVoice {
     pub syrinx_r: SyrinxLabia,
     pub brass_reed: LipReed,
     pub ventricular: VentricularValve,
+    pub wakita: WakitaFollower,
     pub artic: ArticulatorBank,
     pub source: VoiceSource,
     /// Rothenberg (1968) active supraglottal cavity expansion state (0..1) during voiced obstruents
     pub obstruent_exp: f64,
+    dna_tremor_phase: f64,
     // Talkbox compression-driver & PolyBLEP fallback state
     tb_phase: f64,
     tb_horn_lp: f64,
@@ -398,9 +457,11 @@ impl HumanVoice {
             syrinx_r: SyrinxLabia::new(fs, 1.0),
             brass_reed: LipReed::new(fs),
             ventricular: VentricularValve::new(fs, body.fold_length, body.scale),
+            wakita: WakitaFollower::new(fs_out),
             artic: ArticulatorBank::new(),
             source: DEFAULT_SOURCE,
             obstruent_exp: 0.0,
+            dna_tremor_phase: 0.0,
             tb_phase: 0.0,
             tb_horn_lp: 0.0,
             tb_horn_coef: 1.0 - exp((-2.0 * PI * 1150.0) / fs),
@@ -506,6 +567,7 @@ impl HumanVoice {
     pub fn reseed(&mut self, seed: u32) {
         self.glottis.reseed(seed);
         self.two_mass.reseed(seed);
+        self.ventricular.reseed(seed);
         self.airway.net.reseed(seed);
     }
 
@@ -523,15 +585,60 @@ impl HumanVoice {
 
     fn apply_source(&mut self) {
         let s = self.source;
+        let sygyt = clamp(s.overtone_focus, 0.0, 1.0);
+        self.airway.sygyt_sublingual = sygyt;
         self.airway.set_physics_models(
             LossModel::from_u8(s.loss_model),
             FricativeModel::from_u8(s.fricative_model),
             ResonanceTuning::from_u8(s.resonance_tuning),
         );
-        self.airway.set_warp_and_belt(s.tract_scale, s.pharynx_warp, s.belt);
-        self.ventricular.growl = clamp(s.growl, 0.0, 1.0);
+        let dna = clamp(s.voice_dna, -1.0, 1.0);
+        let ts_eff = s.tract_scale * (1.0 + 0.24 * dna);
+        let pw_eff = s.pharynx_warp * (1.0 + 0.18 * dna);
+        self.airway.set_warp_and_belt(ts_eff, pw_eff, s.belt);
+        let growl_amt = clamp(s.growl, 0.0, 1.0);
+        let growl_mode = GrowlMode::from_u8(s.growl_mode);
+        self.ventricular.growl = growl_amt;
+        self.ventricular.mode = growl_mode;
+        self.airway.growl_epilarynx = if growl_amt > 1e-6 && (growl_mode == GrowlMode::Aryepiglottic || growl_mode == GrowlMode::FryScream) {
+            growl_amt
+        } else {
+            0.0
+        };
+
+        let atmo = clamp(s.atmosphere, -1.0, 1.0);
+        if atmo < -1e-6 {
+            let a = -atmo;
+            self.airway.net.gas_rho_scale = 1.0 + 3.2 * a;
+            self.airway.net.gas_c_scale = 1.0 - 0.50 * a;
+            self.airway.gas_len_scale = 1.0;
+            self.airway.net.rad_inertance_scale = 1.0;
+        } else if atmo > 1e-6 {
+            let a = atmo;
+            self.airway.net.gas_rho_scale = 1.0 - 0.64 * a;
+            self.airway.net.gas_c_scale = 1.0;
+            self.airway.gas_len_scale = 1.0 / (1.0 + 0.65 * a);
+            self.airway.net.rad_inertance_scale = 1.0 / (1.0 + 0.55 * a);
+        } else {
+            self.airway.net.gas_rho_scale = 1.0;
+            self.airway.net.gas_c_scale = 1.0;
+            self.airway.gas_len_scale = 1.0;
+            self.airway.net.rad_inertance_scale = 1.0;
+        }
+        self.airway.net.set_wall_material(WallMaterial::from_u8(s.wall_material));
+        self.airway.net.nonlinear_shock = if growl_amt > 1e-6 && growl_mode == GrowlMode::FryScream { 0.85 * growl_amt } else { 0.0 };
+        self.airway.net.viscous_scale = if sygyt > 1e-6 { 1.0 - 0.55 * sygyt } else { 1.0 };
+
         let g = &mut self.glottis.params;
         g.model = GlottisModel::from_u8(s.glottis_model);
+        g.asymmetry = clamp(
+            s.asymmetry
+                + 0.28 * js_max(0.0, dna)
+                + if growl_amt > 1e-6 && growl_mode == GrowlMode::Bifurcation { 0.65 * growl_amt } else { 0.0 },
+            0.0,
+            1.0,
+        );
+        g.ingressive = s.ingressive > 0;
         let k2 = self.airway.body.scale * self.airway.body.scale;
         // the pulse's peak area is the vibrating fold's length by how far its edge swings
         let body = self.airway.body;
@@ -546,8 +653,9 @@ impl HumanVoice {
         // Most voices, women's and trained singers' included, leave a small posterior gap between
         // the arytenoids through the closed phase (Södersten & Lindestad 1990). It leaks a little
         // air and damps the tract, which lifts H1 and the band below 500 Hz.
-        g.chink = (0.008 + 0.03 * s.breathiness) * k2;
-        g.open_quotient = 0.78 - 0.36 * s.tension + body.open_phase;
+        let dna_chink = if dna > 0.0 { 0.014 * dna } else { 0.0 };
+        g.chink = (0.008 + 0.03 * s.breathiness + dna_chink) * k2;
+        g.open_quotient = 0.78 - 0.36 * s.tension + body.open_phase - 0.08 * dna;
         // Zhang 2016 (JASA 139, 1493, table II): closed quotient −0.0247 per degree of resting angle, in a 3D
         // model whose 0-4° open 0-10.1 mm². It's secondary there to the folds' thickness (hill-climb log, experiment 32)
         g.open_with_abduction = 0.98;
@@ -559,10 +667,11 @@ impl HumanVoice {
         // the model allows, 1 about as abruptly as a pressed voice.
         let bright = s.brightness - DEFAULT_SOURCE.brightness;
         let belt = clamp(s.belt, 0.0, 1.0);
+        let scrm = if growl_amt > 1e-6 && growl_mode == GrowlMode::FryScream { 0.45 * growl_amt } else { 0.0 };
         let by_tension = 0.4 * s.tension + 1.375 * js_max(0.0, s.tension - 0.6);
-        g.closure_sharpness = clamp(by_tension + 0.8 * bright + 0.28 * belt, 0.0, 1.0);
-        g.skew = 0.56 + 0.16 * s.tension + 0.2 * bright + 0.08 * belt;
-        g.fry = s.fry;
+        g.closure_sharpness = clamp(by_tension + 0.8 * bright + 0.28 * belt + scrm, 0.0, 1.0);
+        g.skew = 0.56 + 0.16 * s.tension + 0.2 * bright + 0.08 * belt + 0.15 * scrm;
+        g.fry = clamp(s.fry + scrm, 0.0, 1.0);
         // Jitter of a healthy, trained voice at the default roughness (0.1): about 0.45 %, well
         // under the clinical threshold (MDVP: 1.04 %).
         g.jitter = 0.0021 + 0.0245 * s.roughness;
@@ -593,6 +702,7 @@ impl HumanVoice {
         let (lung_port, lung_excess, lung_coef) = (self.airway.lung_port, self.airway.lung_port_excess, self.airway.lung_port_coef);
         let sub_node = self.airway.trachea.last_node();
         let supra = self.airway.pharynx.first_node();
+        let ary_branch = self.airway.branch_of(self.airway.pharynx, 1);
         let hose_node = self.airway.pharynx.node(1.min(self.airway.n_ph.saturating_sub(1)));
         let gp = self.airway.glottis_port;
         let n_ph = self.airway.n_ph;
@@ -603,6 +713,9 @@ impl HumanVoice {
         let k2 = k_scale * k_scale;
         for (idx, o) in out.iter_mut().enumerate() {
             let sc_target = carrier.and_then(|c| c.get(idx)).copied().unwrap_or(0.0) as f64;
+            if self.source.shadow_puppet > 1e-6 {
+                self.wakita.push_sample(sc_target);
+            }
             let sc_prev = self.tb_prev_in;
             self.tb_prev_in = sc_target;
             let sc_abs = sc_target.abs();
@@ -712,7 +825,8 @@ impl HumanVoice {
                     }
                 }
                 let a = if growl_on {
-                    let eff = self.ventricular.step(a_raw, net.p[sub_node], net.p[supra], net.u[gp], self.glottis.f0_now);
+                    let (eff, supra_psrc) = self.ventricular.step(a_raw, net.p[sub_node], net.p[supra], net.u[gp], self.glottis.f0_now, net.gas_rho_scale);
+                    net.psrc[ary_branch] += supra_psrc;
                     self.glottis.area = eff;
                     eff
                 } else {
@@ -867,7 +981,14 @@ impl HumanVoice {
         let tip_free = self.artic.tip_free;
         let belt = clamp(self.source.belt, 0.0, 1.0);
         let belt_on = belt > 1e-6;
+        let dna = clamp(self.source.voice_dna, -1.0, 1.0);
+        let sygyt = clamp(self.source.overtone_focus, 0.0, 1.0);
+        let puppet_mix = clamp(self.source.shadow_puppet, 0.0, 1.0);
+        let puppet_pose = if puppet_mix > 1e-6 { self.wakita.solve(dt) } else { None };
         let tune_artic = |mut x: crate::anatomy::human::HumanArtic, f0: f64| -> crate::anatomy::human::HumanArtic {
+            if dna.abs() > 1e-6 {
+                x.larynx = clamp(x.larynx - 0.52 * dna, -1.6, 1.6);
+            }
             if haskins {
                 // Saltzman & Munhall (1989): inter-articulator jaw/lip & jaw/tongue constriction synergy
                 if eff_tgt.lip_ap < 0.18 && eff_tgt.labiodental < 0.25 {
@@ -904,6 +1025,31 @@ impl HumanVoice {
                     x.tb_y = clamp(x.tb_y - 0.80 * belt, 4.8, 9.2);
                 }
             }
+            if sygyt > 1e-6 {
+                // Tuvan Sygyt / Khoomei overtone laser lock: tongue tip seals behind alveolar ridge
+                // while tongue-body arch sweeps merged F2/F3 onto harmonic 6*f0 .. 15*f0.
+                let f_whistle = clamp(f0 * (6.0 + 9.0 * sygyt), 850.0, 3300.0);
+                let h_norm = clamp((f_whistle - 850.0) / 2450.0, 0.0, 1.0);
+                let tbx_tgt = 2.15 + 2.15 * h_norm;
+                let tby_tgt = 7.20 + 1.00 * h_norm;
+                x.tb_x += sygyt * (tbx_tgt - x.tb_x);
+                x.tb_y += sygyt * (tby_tgt - x.tb_y);
+                x.tt_x += sygyt * (6.32 - x.tt_x);
+                x.tt_y += sygyt * (8.82 - x.tt_y);
+                x.epilarynx = js_max(x.epilarynx, 0.78 * sygyt);
+                x.lip_prot += sygyt * (0.55 - x.lip_prot);
+                x.lip_width += sygyt * ((0.22 + 0.45 * sygyt) - x.lip_width);
+            }
+            if let Some(pp) = puppet_pose {
+                let w = puppet_mix * pp.active;
+                x.jaw += w * (pp.jaw - x.jaw);
+                x.tb_x += w * (pp.tb_x - x.tb_x);
+                x.tb_y += w * (pp.tb_y - x.tb_y);
+                x.lip_ap += w * (pp.lip_ap - x.lip_ap);
+                x.lip_width += w * (pp.lip_width - x.lip_width);
+                x.tt_x += w * (pp.tt_x - x.tt_x);
+                x.tt_y += w * (pp.tt_y - x.tt_y);
+            }
             x
         };
         // contact constraint on the frame computed anyway; re-apply only if a correction was made
@@ -913,7 +1059,7 @@ impl HumanVoice {
             x = tune_artic(self.artic.x, self.f0);
             self.airway.reapply(&x);
         }
-        if sundberg || belt_on {
+        if sundberg || belt_on || sygyt > 1e-6 || puppet_pose.is_some() {
             self.artic.effective = x;
         }
         self.airway.net.begin_block(self.ctrl_every);
@@ -921,7 +1067,12 @@ impl HumanVoice {
         // breath: fast attack, slower release; a speaking score breathes on its own
         // a negative breath gesture (ingressive: inward K snares, gasps) overrides the performer's breath
         let score_breath = breath_val * breath_act;
-        let gate_goal = if score_breath < 0.0 { score_breath } else { js_max(self.gate_target, score_breath) };
+        let puppet_gate = puppet_pose.map_or(0.0, |pp| puppet_mix * pp.active * pp.gate);
+        if let Some(pp) = puppet_pose {
+            let k2 = self.airway.body.scale * self.airway.body.scale;
+            self.glottis.params.abduction = js_max(self.glottis.params.abduction, puppet_mix * pp.active * pp.abduction * k2);
+        }
+        let gate_goal = if score_breath < 0.0 { score_breath } else { js_max(js_max(self.gate_target, score_breath), puppet_gate) };
         // a score shapes its own breath ramps (beatbox hits end their breath abruptly, phrases end
         // into silence), including the moments just after its breath gesture has ended; the slow
         // release is for the performer's note-offs
@@ -943,6 +1094,7 @@ impl HumanVoice {
         self.syrinx_r.flush_tiny();
         self.brass_reed.flush_tiny();
         self.ventricular.flush_tiny();
+        self.wakita.flush_tiny();
         crate::airway::network::tiny(&mut self.obstruent_exp);
         crate::airway::network::tiny(&mut self.tb_horn_lp);
         crate::airway::network::tiny(&mut self.tb_sc_env);
@@ -951,7 +1103,11 @@ impl HumanVoice {
         crate::airway::network::tiny(&mut self.dc_y);
         crate::airway::network::tiny(&mut self.lim_env);
         crate::airway::network::tiny(&mut self.lung_flow);
-        self.p_lung = self.source.pressure * CM_H2O * self.gate;
+        self.p_lung = if self.source.ingressive > 0 {
+            -self.source.pressure.abs() * CM_H2O * self.gate.abs()
+        } else {
+            self.source.pressure * CM_H2O * self.gate
+        };
         if self.p_lung == 0.0 {
             crate::airway::network::tiny(&mut self.p_lung_now);
         }
@@ -959,10 +1115,19 @@ impl HumanVoice {
         // vocal effort follows the pressure actually applied: a harder breath (a louder sung note)
         // gives wider, sharper-closing pulses, as in real phonation, not just more flow
         self.glottis.params.effort = effort_at(self.source.pressure * self.gate);
-        // pitch glide
+        // pitch glide + elder 4.4 Hz tremor from Voice DNA
         let g = js_max(0.002, if self.score_f0.is_some() { 0.03 } else { self.source.glide });
         self.f0 *= pow(f0_target * self.bend / self.f0, 1.0 - exp(-dt / g));
-        self.glottis.params.f0 = self.f0;
+        let mut f0_out = self.f0;
+        if dna > 0.05 {
+            self.dna_tremor_phase += 4.4 * dt;
+            if self.dna_tremor_phase >= 1.0 {
+                self.dna_tremor_phase -= 1.0;
+            }
+            let cents = 24.0 * dna * sin(2.0 * PI * self.dna_tremor_phase);
+            f0_out *= pow(2.0, cents / 1200.0);
+        }
+        self.glottis.params.f0 = f0_out;
         self.two_mass.params = self.glottis.params;
         // smoothed mean flow per tract node (for particle speeds)
         if !self.auxiliary {
@@ -1022,6 +1187,7 @@ impl HumanVoice {
             + self.syrinx_r.denormal_states()
             + self.brass_reed.denormal_states()
             + self.ventricular.denormal_states()
+            + self.wakita.denormal_states()
             + own.iter().filter(|x| is_denormal(**x)).count()
             + self.flow_sm.iter().filter(|x| is_denormal(**x)).count()
             + artic

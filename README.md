@@ -27,6 +27,13 @@ All four selectors default to `0` (`Stock` / `Off`) for bit-exact upstream parit
 - **Bestiary Mode in DAW**: Play non-human physical airways (`Songbird`, `Seal`, `Alligator`, `Elephant`) directly inside Ableton Live with live airway telemetry, calls, and MIDI pitch/call mapping.
 - **3-Port Sub Mic & Studio Rig (`throat_mic`, `sing_pdc`, `studio_mic`, `stereo_width`)**: Differentiated throat/cheek wall contact-mic blend (`Sub mic`), optional `180 ms` Sing pre-beat vowel-on-grid PDC (`On-beat`), global proximity/compressor `Mic FX`, and 100% mono-compatible mid/side head-baffle `Stereo` width (`Studio` page in the DAW plugin).
 
+## Wave C Extreme Growl & Voice Transformation (`Grit` & `Xform` Pages)
+
+- **4-Regime Supraglottic Growl (`growl_mode`) & Fold Asymmetry (`asymmetry`)**: Switch between `Kargyraa '01` ($f_0/2$ & $f_0/3$), `Aryepiglottic '04` (pitch-independent ~68 Hz fleshy sphincter + pulsed `Re²` jet roar), `Bifurcation '95` (coupled logistic chaos), and `Fry Scream '96` (with Riemann nonlinear wave-steepening shocks), plus Steinecke–Herzel left/right fold asymmetry.
+- **Tuvan *Sygyt* Overtone Lock (`overtone_focus`)**: Merges $F_2/F_3$ into a high-Q $6 f_0\dots 15 f_0$ whistle overtone above a sustained fundamental or Kargyraa drone.
+- **Atmosphere Gas (`atmosphere`), Wall Material (`wall_material`), Ingressive (`ingressive`) & Voice DNA (`voice_dna`)**: Morph tract gas ($\text{SF}_6$ ↔ Air ↔ Heliox), 2nd-order throat wall materials (`Flesh`, `Bullfrog Sac`, `Carved Bone`, `Bronze Cyborg`), inhaled reverse-airflow phonation, and `Sprite ↔ Elder` Voice DNA.
+- **Wakita '73 Sidechain Mouth Puppeteer (`shadow_puppet`)**: Real-time 8-order PARCOR & formant-balance tracker allowing live mic/synth `"Talkbox Sidechain"` audio to puppeteer the FDTD mouth (`jaw`, `tongue`, `lips`, `sibilance`, breath) at zero neural latency.
+
 ## Vision & scope
 
 1. **One instrument**: a physically modeled voice (lungs, vocal folds, throat, mouth). No

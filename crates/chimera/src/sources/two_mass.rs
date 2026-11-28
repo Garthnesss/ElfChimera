@@ -34,6 +34,10 @@ pub struct TwoMassGlottis {
     v1: f64,
     x2: f64,
     v2: f64,
+    x1_r: f64,
+    v1_r: f64,
+    x2_r: f64,
+    v2_r: f64,
 
     // Pitch-tracking tension servo & cycle detection
     q_int: f64,
@@ -81,6 +85,10 @@ impl TwoMassGlottis {
             v1: 0.0,
             x2: 0.0,
             v2: 0.0,
+            x1_r: 0.0,
+            v1_r: 0.0,
+            x2_r: 0.0,
+            v2_r: 0.0,
             q_int: 0.0,
             q_trim: 1.0,
             samples_since_cross: 0,
@@ -115,6 +123,10 @@ impl TwoMassGlottis {
         self.v1 = 0.0;
         self.x2 = 0.0;
         self.v2 = 0.0;
+        self.x1_r = 0.0;
+        self.v1_r = 0.0;
+        self.x2_r = 0.0;
+        self.v2_r = 0.0;
         self.q_int = 0.0;
         self.q_trim = 1.0;
         self.samples_since_cross = 0;
@@ -135,7 +147,7 @@ impl TwoMassGlottis {
     #[inline]
     pub fn next(&mut self, p_sub: f64, p_supra: f64) -> f64 {
         let p = self.params;
-        let dp = p_sub - p_supra;
+        let dp = if p.ingressive { p_supra - p_sub } else { p_sub - p_supra };
         self.dp_sm += self.dp_coef * (dp - self.dp_sm);
 
         // Decimated vibrato & 1/f drift
@@ -215,25 +227,48 @@ impl TwoMassGlottis {
         let x1_before = self.x1;
         let dt = self.dt_sub;
         let dp_drive = if whisper { 0.0 } else { clamp(dp, -15.0 * CM_H2O, 35.0 * CM_H2O) };
-        let p_sup = clamp(p_supra, -15.0 * CM_H2O, 25.0 * CM_H2O);
+        let p_sup = if p.ingressive {
+            clamp(p_sub, -15.0 * CM_H2O, 25.0 * CM_H2O)
+        } else {
+            clamp(p_supra, -15.0 * CM_H2O, 25.0 * CM_H2O)
+        };
         let p_sb = p_sup + dp_drive;
+        let asym = clamp(p.asymmetry, 0.0, 1.0);
+        let asym_on = asym > 1e-6;
+        let alpha = clamp(1.0 - 0.52 * asym, 0.42, 1.0);
+        let (m1_r, m2_r, k1_r, k2_r, kc_r) = (m1 / alpha, m2 / alpha, k1 * alpha, k2 * alpha, kc * alpha);
+        let (c1_unit_r, c2_unit_r) = (2.0 * sqrt(m1_r * k1_r), 2.0 * sqrt(m2_r * k2_r));
+        if !asym_on {
+            self.x1_r = self.x1;
+            self.v1_r = self.v1;
+            self.x2_r = self.x2;
+            self.v2_r = self.v2;
+        }
 
         for _ in 0..SUBSTEPS {
             let g1 = x01 + self.x1;
             let g2 = x02 + self.x2;
-            let a1 = 2.0 * lg * js_max(0.0, g1);
-            let a2 = 2.0 * lg * js_max(0.0, g2);
+            let (a1, a2) = if asym_on {
+                let g1_r = x01 + self.x1_r;
+                let g2_r = x02 + self.x2_r;
+                (
+                    lg * (js_max(0.0, g1) + js_max(0.0, g1_r)),
+                    lg * (js_max(0.0, g2) + js_max(0.0, g2_r)),
+                )
+            } else {
+                (2.0 * lg * js_max(0.0, g1), 2.0 * lg * js_max(0.0, g2))
+            };
 
             // Pelorson et al. (1994) smooth mobile flow separation on rounded vocal-fold margins
-            let (p1, p2) = if whisper || dp_drive <= 0.0 {
+            // (for ingressive inhalation, `a2` is upstream entrance and `a1` is tracheal exit).
+            let (a_up, a_dn) = if p.ingressive { (a2, a1) } else { (a1, a2) };
+            let (p_up, p_dn) = if whisper || dp_drive <= 0.0 {
                 (0.0, 0.0)
-            } else if a1 > A_CLOSED && a2 > A_CLOSED {
-                let ratio = a2 / a1;
-                // Convergent (a2 <= a1): jet separates at exit a2.
-                // Divergent (a2 > a1): jet detaches smoothly near ~1.18 * a1 (Coanda/boundary layer).
+            } else if a_up > A_CLOSED && a_dn > A_CLOSED {
+                let ratio = a_dn / a_up;
                 let attach = 1.0 - smoothstep(1.0, 1.32, ratio);
-                let a_sep = if ratio <= 1.0 { a2 } else { a1 + (a2 - a1) * attach * 0.55 };
-                let bern1 = clamp((a_sep / a1) * (a_sep / a1), 0.0, 1.28);
+                let a_sep = if ratio <= 1.0 { a_dn } else { a_up + (a_dn - a_up) * attach * 0.55 };
+                let bern1 = clamp((a_sep / a_up) * (a_sep / a_up), 0.0, 1.28);
                 let p_m1 = p_sup + dp_drive * (1.0 - bern1);
                 let p_m2 = if ratio <= 1.05 {
                     p_sup + 0.14 * dp_drive * js_max(0.0, 1.0 - bern1)
@@ -241,12 +276,12 @@ impl TwoMassGlottis {
                     p_sup
                 };
                 (p_m1, p_m2)
-            } else if a1 > A_CLOSED && a2 <= A_CLOSED {
-                // Mucosal wave opening: lower margin already parted while upper margin still seals
+            } else if a_up > A_CLOSED && a_dn <= A_CLOSED {
                 (p_sb, 0.5 * (p_sb + p_sup))
             } else {
                 (0.45 * (p_sb + p_sup), p_sup)
             };
+            let (p1, p2) = if p.ingressive { (p_dn, p_up) } else { (p_up, p_dn) };
 
             // Nonlinear tissue restoring + collision springs (η = 100 cm⁻², h_col = 3k, η_col = 500 cm⁻²)
             let mut f_elas1 = -k1 * self.x1 * (1.0 + 100.0 * self.x1 * self.x1);
@@ -273,9 +308,35 @@ impl TwoMassGlottis {
             self.v2 += acc2 * dt;
             self.x1 = clamp(self.x1 + self.v1 * dt, -0.25 * k_body, 0.35 * k_body);
             self.x2 = clamp(self.x2 + self.v2 * dt, -0.25 * k_body, 0.35 * k_body);
+
+            if asym_on {
+                let g1_r = x01 + self.x1_r;
+                let g2_r = x02 + self.x2_r;
+                let mut f_elas1_r = -k1_r * self.x1_r * (1.0 + 100.0 * self.x1_r * self.x1_r);
+                let mut z1_r = z1_open;
+                if g1_r < 0.0 {
+                    f_elas1_r -= 3.0 * k1_r * g1_r * (1.0 + 500.0 * g1_r * g1_r);
+                    z1_r += 1.0;
+                }
+                let mut f_elas2_r = -k2_r * self.x2_r * (1.0 + 100.0 * self.x2_r * self.x2_r);
+                let mut z2_r = z2_open;
+                if g2_r < 0.0 {
+                    f_elas2_r -= 3.0 * k2_r * g2_r * (1.0 + 500.0 * g2_r * g2_r);
+                    z2_r += 1.0;
+                }
+                let f_cpl_r = kc_r * (self.x2_r - self.x1_r);
+                let acc1_r = (f_aero1 + f_elas1_r + f_cpl_r - z1_r * c1_unit_r * self.v1_r) / m1_r;
+                let acc2_r = (f_aero2 + f_elas2_r - f_cpl_r - z2_r * c2_unit_r * self.v2_r) / m2_r;
+                self.v1_r += acc1_r * dt;
+                self.v2_r += acc2_r * dt;
+                self.x1_r = clamp(self.x1_r + self.v1_r * dt, -0.25 * k_body, 0.35 * k_body);
+                self.x2_r = clamp(self.x2_r + self.v2_r * dt, -0.25 * k_body, 0.35 * k_body);
+            }
         }
 
-        if !self.x1.is_finite() || !self.x2.is_finite() || !self.v1.is_finite() || !self.v2.is_finite() {
+        if !self.x1.is_finite() || !self.x2.is_finite() || !self.v1.is_finite() || !self.v2.is_finite()
+            || !self.x1_r.is_finite() || !self.x2_r.is_finite() || !self.v1_r.is_finite() || !self.v2_r.is_finite()
+        {
             self.reset();
         }
 
@@ -319,8 +380,14 @@ impl TwoMassGlottis {
         }
 
         // Effective vena-contracta port area: smooth series combination of lower & upper margins
-        let a1 = 2.0 * lg * js_max(0.0, x01 + self.x1);
-        let a2 = 2.0 * lg * js_max(0.0, x02 + self.x2);
+        let (a1, a2) = if asym_on {
+            (
+                lg * (js_max(0.0, x01 + self.x1) + js_max(0.0, x01 + self.x1_r)),
+                lg * (js_max(0.0, x02 + self.x2) + js_max(0.0, x02 + self.x2_r)),
+            )
+        } else {
+            (2.0 * lg * js_max(0.0, x01 + self.x1), 2.0 * lg * js_max(0.0, x02 + self.x2))
+        };
         let vib_area = if a1 > 0.0 && a2 > 0.0 {
             (2.0 * a1 * a2) / (a1 + a2 + 1e-6)
         } else {
@@ -344,7 +411,7 @@ impl TwoMassGlottis {
     }
 
     pub fn denormal_states(&self) -> usize {
-        [self.x1, self.v1, self.x2, self.v2, self.dp_sm, self.voice_sm, self.static_sm, self.closure_sm, self.effort_sm]
+        [self.x1, self.v1, self.x2, self.v2, self.x1_r, self.v1_r, self.x2_r, self.v2_r, self.dp_sm, self.voice_sm, self.static_sm, self.closure_sm, self.effort_sm]
             .iter()
             .filter(|x| is_denormal(**x))
             .count()
@@ -355,6 +422,10 @@ impl TwoMassGlottis {
         tiny(&mut self.v1);
         tiny(&mut self.x2);
         tiny(&mut self.v2);
+        tiny(&mut self.x1_r);
+        tiny(&mut self.v1_r);
+        tiny(&mut self.x2_r);
+        tiny(&mut self.v2_r);
         tiny(&mut self.dp_sm);
         tiny(&mut self.voice_sm);
         tiny(&mut self.static_sm);

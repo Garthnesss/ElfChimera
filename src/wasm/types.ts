@@ -149,6 +149,22 @@ export interface VoiceSource {
   syrinxInterval: number;
   /** 1973 Heil Talk Box carrier mix (0..1; external sidechain in DAW or internal PolyBLEP sawtooth) */
   talkbox: number;
+  /** Growl distortion regime: 0 Kargyraa '01, 1 Aryepiglottic '04, 2 Bifurcation '95, 3 Fry Scream '96 */
+  growlMode: number;
+  /** Steinecke & Herzel (1995) left-right vocal-fold asymmetry (0..1) */
+  asymmetry: number;
+  /** Tuvan Sygyt harmonic overtone laser lock (0..1) */
+  overtoneFocus: number;
+  /** Atmosphere gas mixture (-1 SF6 demon gas .. 0 Air .. +1 Heliox) */
+  atmosphere: number;
+  /** Throat wall material: 0 Flesh, 1 Bullfrog Sac, 2 Carved Bone, 3 Bronze Cyborg */
+  wallMaterial: number;
+  /** Ingressive ("inhaled") phonation: 0 Exhale, 1 Inhale */
+  ingressive: number;
+  /** Character / Age "Voice DNA" macro (-1 Sprite .. 0 Stock .. +1 Cave Elder) */
+  voiceDna: number;
+  /** Wakita (1973) live sidechain mouth puppeteer mix (0..1) */
+  shadowPuppet: number;
 }
 
 export interface VoiceTelemetry {

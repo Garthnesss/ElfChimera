@@ -108,6 +108,13 @@ pub struct HumanAirway {
     pub pharynx_warp: f64,
     /// Oropharyngeal belting constrictor (0..1; 0 = off).
     pub belt: f64,
+    /// Supraglottic aryepiglottic constriction (0..1; 0 = off) for spatial growl/scream shaping.
+    pub growl_epilarynx: f64,
+    /// Gas path-length scale (<1 for Heliox; 1.0 for Air/SF6).
+    pub gas_len_scale: f64,
+    /// Tuvan Sygyt harmonic-focusing sublingual cavity opening (0..1; 0 = off).
+    pub sygyt_sublingual: f64,
+    tr_len_base: f64,
     na_len_base: f64,
     fo_len_base: f64,
     warped_tubes: bool,
@@ -246,6 +253,10 @@ impl HumanAirway {
             tract_scale: 1.0,
             pharynx_warp: 1.0,
             belt: 0.0,
+            growl_epilarynx: 0.0,
+            gas_len_scale: 1.0,
+            sygyt_sublingual: 0.0,
+            tr_len_base: tr_len,
             na_len_base: na_len,
             fo_len_base: 2.0 * k,
             warped_tubes: false,
@@ -293,10 +304,11 @@ impl HumanAirway {
         self.net.loss_model = loss;
         self.fricative_model = fric;
         let shadle = fric == FricativeModel::Shadle85;
-        self.net.sublingual_active = shadle;
+        let sygyt = self.sygyt_sublingual > 1e-6;
+        self.net.sublingual_active = shadle || sygyt;
         self.tract.incisor_baffle = shadle;
         self.tract.jaw_tongue_coupling = res != ResonanceTuning::Off;
-        if !shadle {
+        if !shadle && !sygyt {
             self.sublingual_area = 0.0;
             let zeros = [0.0; 2];
             self.net.set_tube_targets(self.sublingual, &zeros[..self.sublingual.n], None, None);
@@ -306,8 +318,8 @@ impl HumanAirway {
 
     /// Update decoupled vocal-tract length warp and oropharyngeal belt constrictor without allocating.
     pub fn set_warp_and_belt(&mut self, tract_scale: f64, pharynx_warp: f64, belt: f64) {
-        self.tract_scale = clamp(tract_scale, 0.55, 1.65);
-        self.pharynx_warp = clamp(pharynx_warp, 0.60, 1.50);
+        self.tract_scale = clamp(tract_scale, 0.48, 1.85);
+        self.pharynx_warp = clamp(pharynx_warp, 0.55, 1.65);
         self.belt = clamp(belt, 0.0, 1.0);
     }
 
@@ -350,6 +362,15 @@ impl HumanAirway {
                     self.ph_areas[i] *= scale;
                     self.ph_min[i] *= scale;
                 }
+            }
+        }
+        if self.growl_epilarynx > 1e-6 {
+            // Spatial aryepiglottic sphincter constriction ~2.5 cm above the glottis
+            let ge = clamp(self.growl_epilarynx, 0.0, 1.0);
+            let s = 1.0 - 0.52 * ge;
+            for i in 1..=2.min(self.n_ph.saturating_sub(1)) {
+                self.ph_areas[i] *= s;
+                self.ph_min[i] *= s;
             }
         }
         if dt > 0.0
@@ -432,18 +453,21 @@ impl HumanAirway {
         // (against the teeth) and the UI's overlays map sections to places in the head with them.
         self.ph_len = ph_len;
         self.or_len = or_len;
-        let warp_active = (self.tract_scale - 1.0).abs() > 1e-6 || (self.pharynx_warp - 1.0).abs() > 1e-6;
+        let ts = self.tract_scale * self.gas_len_scale;
+        let warp_active = (ts - 1.0).abs() > 1e-6 || (self.pharynx_warp - 1.0).abs() > 1e-6;
         let (ph_target_len, or_target_len) = if warp_active {
-            let ts = self.tract_scale;
             let pw = self.pharynx_warp;
+            let tr_sim = js_max(self.tr_len_base * self.gas_len_scale, self.trachea.n as f64 * self.dx_stable);
             let na_sim = js_max(self.na_len_base * ts, self.nasal.n as f64 * self.dx_stable);
             let fo_sim = js_max(self.fo_len_base * ts, self.fossa.n as f64 * self.dx_stable);
+            self.net.set_tube_length(self.trachea, tr_sim);
             self.net.set_tube_length(self.nasal, na_sim);
             self.net.set_tube_length(self.fossa, fo_sim);
             self.warped_tubes = true;
             (ph_len * ts * pw, or_len * ts / sqrt(pw))
         } else {
             if self.warped_tubes {
+                self.net.set_tube_length(self.trachea, self.tr_len_base);
                 self.net.set_tube_length(self.nasal, self.na_len_base);
                 self.net.set_tube_length(self.fossa, self.fo_len_base);
                 self.warped_tubes = false;
@@ -455,14 +479,14 @@ impl HumanAirway {
         self.net.set_tube_targets(self.pharynx, &self.ph_areas, Some(ph_sim), Some(&self.ph_min));
         self.net.set_tube_targets(self.oral, &self.or_areas, Some(or_sim), Some(&self.or_min));
         self.net.set_port_target(self.velum_port, f.velum_port);
-        if self.fricative_model == FricativeModel::Shadle85 {
+        if self.fricative_model == FricativeModel::Shadle85 || self.sygyt_sublingual > 1e-6 {
             // Shadle (1985) / Espy-Wilson (1992): elevating and retracting the tongue tip/blade
             // opens a sublingual cavity behind the lower teeth (~2.5-3.4 kHz side-branch pole/zero).
             let k2 = self.body.scale * self.body.scale;
             let rest = rest_tip(a.jaw, a.tb_x, a.tb_y);
             let lift = smooth(0.25, 1.15, a.tt_y - rest.y);
             let space = clamp((1.0 - smooth(5.65, 6.95, a.tt_x)) + 0.55 * a.tt_curl, 0.0, 1.0);
-            let sub_open = lift * (0.20 + 0.80 * space);
+            let sub_open = js_max(lift * (0.20 + 0.80 * space), self.sygyt_sublingual * 0.90);
             let sub_area = if sub_open > 0.02 { (0.15 + 0.95 * sub_open) * k2 } else { 0.0 };
             self.sublingual_area = sub_area;
             let sub_arr = [sub_area; 2];

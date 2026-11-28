@@ -13,6 +13,15 @@ const cm = (v: number) => ({ value: v.toFixed(1), unit: "cm" });
 const signedCm = (v: number) => ({ value: `${v >= 0 ? "+" : ""}${v.toFixed(1)}`, unit: "cm" });
 
 const signedSt = (v: number) => ({ value: `${Math.round(v) > 0 ? "+" : ""}${Math.round(v)}`, unit: "st" });
+const signedPct = (v: number) => {
+  const n = Math.round(v * 100);
+  return { value: `${n > 0 ? "+" : ""}${n}`, unit: "%" };
+};
+const gasFmt = (v: number) => {
+  const n = Math.round(v * 100);
+  const unit = n < -15 ? "SF6" : n > 15 ? "He" : "Air";
+  return { value: `${n > 0 ? "+" : ""}${n}`, unit };
+};
 
 const GLOTTIS_FMT: { value: string; unit: string }[] = [
   { value: "COS", unit: "Stock" },
@@ -34,8 +43,50 @@ const RES_FMT: { value: string; unit: string }[] = [
   { value: "S75", unit: "Sundbg" },
   { value: "H89", unit: "Haskns" },
 ];
+const GROWL_FMT: { value: string; unit: string }[] = [
+  { value: "KRG", unit: "Sub" },
+  { value: "ARY", unit: "Flap" },
+  { value: "BIF", unit: "Chaos" },
+  { value: "FRM", unit: "Shock" },
+];
+const WALL_FMT: { value: string; unit: string }[] = [
+  { value: "FLS", unit: "Stock" },
+  { value: "SAC", unit: "Frog" },
+  { value: "BON", unit: "Wood" },
+  { value: "BRZ", unit: "Metal" },
+];
+const FLOW_FMT: { value: string; unit: string }[] = [
+  { value: "EXH", unit: "Out" },
+  { value: "INH", unit: "In" },
+];
 
 const pickFmt = (table: { value: string; unit: string }[]) => (v: number) => table[Math.min(table.length - 1, Math.max(0, Math.round(v)))];
+
+/** Extreme growl regimes, left-right asymmetry, and Tuvan Sygyt overtone lock. */
+export function gritEncoderPage(s: VoiceSource, setSource: (v: Partial<VoiceSource>) => void): EncoderPage {
+  return {
+    name: "Grit",
+    encoders: [
+      { label: "Growl", value: s.growl, min: 0, max: 1, onChange: (v) => setSource({ growl: v }), format: pct },
+      { label: "Mode", value: s.growlMode, min: 0, max: 3, step: 1, onChange: (v) => setSource({ growlMode: Math.round(v) }), format: pickFmt(GROWL_FMT) },
+      { label: "Asym", value: s.asymmetry, min: 0, max: 1, onChange: (v) => setSource({ asymmetry: v }), format: pct },
+      { label: "Sygyt", value: s.overtoneFocus, min: 0, max: 1, onChange: (v) => setSource({ overtoneFocus: v }), format: pct },
+    ],
+  };
+}
+
+/** Voice DNA, atmosphere gas, throat wall material, and ingressive airflow direction. */
+export function xformEncoderPage(s: VoiceSource, setSource: (v: Partial<VoiceSource>) => void): EncoderPage {
+  return {
+    name: "Xform",
+    encoders: [
+      { label: "DNA", value: s.voiceDna, min: -1, max: 1, onChange: (v) => setSource({ voiceDna: v }), format: signedPct },
+      { label: "Gas", value: s.atmosphere, min: -1, max: 1, onChange: (v) => setSource({ atmosphere: v }), format: gasFmt },
+      { label: "Walls", value: s.wallMaterial, min: 0, max: 3, step: 1, onChange: (v) => setSource({ wallMaterial: Math.round(v) }), format: pickFmt(WALL_FMT) },
+      { label: "Flow", value: s.ingressive, min: 0, max: 1, step: 1, onChange: (v) => setSource({ ingressive: Math.round(v) }), format: pickFmt(FLOW_FMT) },
+    ],
+  };
+}
 
 /** Selectable classic physical-modeling algorithms, shared across Play and Sing encoder pages. */
 export function physicsEncoderPage(s: VoiceSource, setSource: (v: Partial<VoiceSource>) => void): EncoderPage {
@@ -101,7 +152,7 @@ export function VoiceControls() {
       encoders: [
         { label: "Root", value: a.root, min: -0.9, max: 0.9, onChange: (v) => setArtic({ root: v }), format: signedCm },
         { label: "Tip curl", value: a.ttCurl, min: 0, max: 1, onChange: (v) => setArtic({ ttCurl: v }), format: pct },
-        { label: "Growl", value: s.growl, min: 0, max: 1, onChange: (v) => setSource({ growl: v }), format: pct },
+        { label: "Puppet", value: s.shadowPuppet, min: 0, max: 1, onChange: (v) => setSource({ shadowPuppet: v }), format: pct },
         { label: "Sub mic", value: s.throatMic, min: 0, max: 1, onChange: (v) => setSource({ throatMic: v }), format: pct },
       ],
     },
@@ -114,6 +165,8 @@ export function VoiceControls() {
         { label: "Harmony", value: s.syrinxInterval, min: -12, max: 12, step: 1, onChange: (v) => setSource({ syrinxInterval: Math.round(v) }), format: signedSt },
       ],
     },
+    gritEncoderPage(s, setSource),
+    xformEncoderPage(s, setSource),
     physicsEncoderPage(s, setSource),
   ];
   return <EncoderPages label="Voice" pages={pages} />;
