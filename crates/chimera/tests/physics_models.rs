@@ -133,7 +133,7 @@ fn fant_lf_and_two_mass_glottis_oscillate_lock_pitch_and_stay_finite() {
                 assert!(r > 0.004, "silent output ({r}) at fs={fs}, body={body:?}, f0={f0}, model={model}");
                 let est = autocorr_f0(tail, fs, f0 * 0.65, f0 * 1.45);
                 let cents = 1200.0 * (est / f0).log2().abs();
-                assert!(cents < 95.0, "pitch off by {cents:.1} cents (got {est:.1} Hz vs {f0:.1} Hz) for model={model}, fs={fs}, body={body:?}");
+                assert!(cents < 30.0, "pitch off by {cents:.1} cents (got {est:.1} Hz vs {f0:.1} Hz) for model={model}, fs={fs}, body={body:?}");
 
                 // Release gate and verify clean decay with zero denormal states
                 e.set_gate(0.0);
@@ -168,6 +168,51 @@ fn fant_lf_and_two_mass_glottis_oscillate_lock_pitch_and_stay_finite() {
     let stock_tilt = render_tilt(0);
     let lf_tilt = render_tilt(1);
     assert!(lf_tilt > stock_tilt + 0.4, "Fant LF should enrich upper harmonics over Stock: stock={stock_tilt:.2} dB, lf={lf_tilt:.2} dB");
+}
+
+#[test]
+fn two_mass_sings_in_tune_and_level_with_stock_across_the_range() {
+    // Regression: Two-Mass used to fall silent above ~E5 at the default breath, and ran 6-10 dB
+    // quieter than Stock where it did sing.
+    let render = |model: u8, body: BodyMix, f0: f64, pressure: f64| {
+        let fs = 48000.0;
+        let mut e = Engine::new(fs);
+        e.set_body(body);
+        e.set_source(&SourcePatch {
+            f0: Some(f0),
+            pressure: Some(pressure),
+            vibrato_depth: Some(0.0),
+            drift: Some(0.0),
+            roughness: Some(0.0),
+            glottis_model: Some(model),
+            ..Default::default()
+        });
+        e.set_gate(1.0);
+        let mut out = vec![0.0f32; (fs * 0.6) as usize];
+        e.render(&mut out);
+        let tail = out[(fs * 0.3) as usize..].to_vec();
+        let est = autocorr_f0(&tail, fs, f0 * 0.6, f0 * 1.6);
+        (1200.0 * (est / f0).log2(), rms(&tail))
+    };
+    let notes = [
+        (BodyMix::MALE, 82.0),
+        (BodyMix::MALE, 220.0),
+        (BodyMix::MALE, 392.0),
+        (BodyMix::FEMALE, 440.0),
+        (BodyMix::FEMALE, 587.33),
+        (BodyMix::FEMALE, 783.99),
+        (BodyMix::FEMALE, 1046.5),
+        (BodyMix::CHILD, 880.0),
+    ];
+    for pressure in [7.2, 14.0] {
+        for (body, f0) in notes {
+            let (_, stock) = render(0, body, f0, pressure);
+            let (cents, level) = render(2, body, f0, pressure);
+            assert!(cents.abs() < 30.0, "Two-Mass {cents:+.0} cents off at {f0} Hz, breath {pressure}, body={body:?}");
+            let db = 20.0 * (level / stock).log10();
+            assert!(db.abs() < 6.0, "Two-Mass {db:+.1} dB from Stock at {f0} Hz, breath {pressure}, body={body:?}");
+        }
+    }
 }
 
 #[test]

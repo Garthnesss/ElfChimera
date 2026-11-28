@@ -18,6 +18,8 @@ const SUBSTEPS: usize = 4;
 const F0_REF: f64 = 132.0;
 /// Closed-margin threshold (cm²) for intraglottal pressure switching.
 const A_CLOSED: f64 = 2e-4;
+const GAP_EXP: f64 = 1.0;
+const LEVEL_EXP: f64 = 0.85;
 
 #[derive(Clone, Debug)]
 pub struct TwoMassGlottis {
@@ -34,6 +36,12 @@ pub struct TwoMassGlottis {
     v1: f64,
     x2: f64,
     v2: f64,
+    /// Running centre of x1, so cycles are counted even when breath pushes the folds off rest.
+    x1_mid: f64,
+    /// Decaying peak of |x1 - x1_mid|, for the detector's hysteresis.
+    x1_env: f64,
+    /// The detector has seen the folds swing below centre since the last counted cycle.
+    armed: bool,
 
     // Pitch-tracking tension servo & cycle detection
     q_int: f64,
@@ -81,6 +89,9 @@ impl TwoMassGlottis {
             v1: 0.0,
             x2: 0.0,
             v2: 0.0,
+            x1_mid: 0.0,
+            x1_env: 0.0,
+            armed: false,
             q_int: 0.0,
             q_trim: 1.0,
             samples_since_cross: 0,
@@ -115,6 +126,9 @@ impl TwoMassGlottis {
         self.v1 = 0.0;
         self.x2 = 0.0;
         self.v2 = 0.0;
+        self.x1_mid = 0.0;
+        self.x1_env = 0.0;
+        self.armed = false;
         self.q_int = 0.0;
         self.q_trim = 1.0;
         self.samples_since_cross = 0;
@@ -160,6 +174,12 @@ impl TwoMassGlottis {
         let lg = 1.4 * clamp(self.fold_length, 0.25, 1.3);
         let mass_scale = js_max(0.12, self.fold_length * k_body * k_body);
 
+        // Tension factor Q (Ishizaka & Flanagan 1972) + cycle-period servo trim
+        let q = clamp((f0_inst / F0_REF) * self.q_trim, 0.22, 11.5);
+        // Stretched folds stand closer together at rest: the phonatory gap shrinks as tension rises,
+        // keeping the onset pressure roughly flat across the range instead of climbing with pitch.
+        let gap_scale = pow(js_max(1.0, q), -GAP_EXP);
+
         // Whisper mode (amplitude == 0) suppresses fold oscillation while keeping static glottal gap
         let whisper = p.amplitude <= 1e-6;
         let abduct_only = js_max(0.0, self.static_sm - p.chink);
@@ -167,7 +187,7 @@ impl TwoMassGlottis {
         // Pre-phonatory rest half-width x0 (cm): widens with abduction/breathiness, narrows with
         // pressed adduction, and compresses negative under forced glottal closure (glottal stop).
         let pressed = clamp(1.0 - (p.open_quotient - 0.42) / 0.45, 0.0, 1.0);
-        let x0_phon = (0.016 - 0.013 * pressed + 0.008 * (1.0 - self.effort_sm)) * k_body;
+        let x0_phon = (0.016 - 0.013 * pressed + 0.008 * (1.0 - self.effort_sm)) * k_body * gap_scale;
         let x0_abduct = abduct_only / js_max(0.4, 2.0 * lg);
         let x0_close = -0.06 * k_body * self.closure_sm;
         let x01 = x0_phon + x0_abduct + x0_close;
@@ -180,8 +200,6 @@ impl TwoMassGlottis {
         let d1 = 0.25 * k_body * (1.0 - 0.48 * high_reg);
         let d2 = 0.05 * k_body * (1.0 - 0.20 * high_reg);
 
-        // Tension factor Q (Ishizaka & Flanagan 1972) + cycle-period servo trim
-        let q = clamp((f0_inst / F0_REF) * self.q_trim, 0.22, 11.5);
         let m1 = (0.125 * mass_scale) / q;
         let m2 = (0.025 * mass_scale) / q;
         let k1 = 80_000.0 * mass_scale * q;
@@ -205,7 +223,6 @@ impl TwoMassGlottis {
             }
         }
 
-        let x1_before = self.x1;
         let dt = self.dt_sub;
         let dp_drive = if whisper { 0.0 } else { clamp(dp, -15.0 * CM_H2O, 35.0 * CM_H2O) };
         let p_sup = clamp(p_supra, -15.0 * CM_H2O, 25.0 * CM_H2O);
@@ -272,17 +289,30 @@ impl TwoMassGlottis {
             self.reset();
         }
 
-        // Cycle boundary detection on upward zero-crossing of x1 → updates PI pitch trim + cycle perturbations
+        // Cycle boundary detection on upward crossings of x1 about its running centre (a one-pole
+        // well below f0) → updates PI pitch trim + cycle perturbations
+        self.x1_mid += (TAU * 0.12 * f0_goal / self.fs) * (self.x1 - self.x1_mid);
+        let x1_dev = self.x1 - self.x1_mid;
+        self.x1_env = js_max(x1_dev.abs(), self.x1_env * (1.0 - 2.0 * f0_goal / self.fs));
+        // Schmitt trigger: a cycle counts once the folds have swung clearly below centre and then
+        // back clearly above it, so tract ripples near the centre can't add false crossings.
+        let hyst = 0.3 * self.x1_env;
+        if x1_dev < -hyst {
+            self.armed = true;
+        }
         self.samples_since_cross = self.samples_since_cross.saturating_add(1);
         let min_period = js_max(12.0, 0.52 * self.fs / f0_goal) as u32;
         let max_period = (2.2 * self.fs / f0_goal) as u32;
-        if x1_before <= 0.0 && self.x1 > 0.0 && self.samples_since_cross >= min_period {
+        if self.armed && x1_dev > hyst && self.samples_since_cross >= min_period {
+            self.armed = false;
             let n_samp = self.samples_since_cross as f64;
-            if self.samples_since_cross <= max_period && !whisper {
+            let expected = self.fs / f0_inst;
+            // Only trust periods near the target: a missed or doubled crossing must not drag the servo.
+            if self.samples_since_cross <= max_period && !whisper && n_samp > 0.6 * expected && n_samp < 1.6 * expected {
                 let f_meas = self.fs / n_samp;
                 let rel_err = clamp((f0_inst - f_meas) / f0_inst, -0.25, 0.25);
-                self.q_int = clamp(self.q_int + 0.16 * rel_err, -0.32, 0.48);
-                self.q_trim = clamp(1.0 + self.q_int + 0.10 * rel_err, 0.68, 1.48);
+                self.q_int = clamp(self.q_int + 0.16 * rel_err, -0.5, 0.48);
+                self.q_trim = clamp(1.0 + self.q_int + 0.10 * rel_err, 0.5, 1.48);
                 self.last_period_samples = n_samp;
             }
             self.samples_since_cross = 0;
@@ -326,7 +356,10 @@ impl TwoMassGlottis {
         self.voicing = self.voice_sm;
 
         let statics = p.chink * (1.0 - 0.92 * self.closure_sm) + if whisper { abduct_only } else { 0.0 };
-        let area = js_max(0.0, statics + vib_area * self.cycle_amp * (0.55 + 0.55 * self.effort_sm));
+        // The narrower high-tension gap moves less air per cycle; open the port back up so the
+        // model stays level with Stock across the range.
+        let level = pow(js_max(1.0, q), LEVEL_EXP);
+        let area = js_max(0.0, statics + vib_area * level * self.cycle_amp * (0.55 + 0.55 * self.effort_sm));
         self.area = area;
         area
     }
@@ -337,7 +370,7 @@ impl TwoMassGlottis {
     }
 
     pub fn denormal_states(&self) -> usize {
-        [self.x1, self.v1, self.x2, self.v2, self.dp_sm, self.voice_sm, self.static_sm, self.closure_sm, self.effort_sm]
+        [self.x1, self.v1, self.x2, self.v2, self.x1_mid, self.x1_env, self.dp_sm, self.voice_sm, self.static_sm, self.closure_sm, self.effort_sm]
             .iter()
             .filter(|x| is_denormal(**x))
             .count()
@@ -348,6 +381,8 @@ impl TwoMassGlottis {
         tiny(&mut self.v1);
         tiny(&mut self.x2);
         tiny(&mut self.v2);
+        tiny(&mut self.x1_mid);
+        tiny(&mut self.x1_env);
         tiny(&mut self.dp_sm);
         tiny(&mut self.voice_sm);
         tiny(&mut self.static_sm);
